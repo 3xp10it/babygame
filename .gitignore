@@ -1,0 +1,28 @@
+# 构建产物
+classes/
+dexout/
+gen/
+compiled.zip
+base.apk
+aligned.apk
+app.apk
+app.apk.idsig
+__pycache__/
+
+# 调试截图（assets 和 gen_images 里的 png 要保留，所以只排除根目录这两个前缀）
+/shot_*.png
+/tab_*.png
+shots/
+
+# 调试用的中间产物
+tools/classes/
+tools/tts/
+tools/tts_test/
+tools/keytest/
+tools/fakepersonal/
+test_*.mp3
+animals_java.txt
+
+# 系统文件
+.DS_Store
+Thumbs.db
