@@ -35,8 +35,8 @@ import java.util.Random;
  *
  * 设计原则（针对 2-5 岁）：
  *   - 答错不惩罚，只是抖一下 + "再试一次"，绝不扣分、不结束
- *   - 选项从 2 个起步，连对 2 个后升到 3 个；认一认单独一套 2/3/4/6 四档难度，
- *     连对两题升一档、答错降一档，难度会记住，干扰项优先从同类里挑
+ *   - 其他玩法选项从 2 个起步，连对 2 个后升到 3 个；认一认按固定曲线走，
+ *     一轮 10 题：2/2/3/3/4/4/6/6/9/9 个选项，干扰项优先从同类里挑
  *   - 所有可点区域都不小于 120dp
  *   - 每个动作都有即时反馈：缩放弹跳 + 彩纸 + 语音
  *   - 拼图必须把碎片拖到它自己那个格子上（重叠超过 35% 才吸附），
@@ -141,9 +141,10 @@ public class GameView extends View {
      */
     private static final int[][] ANIMAL_GROUPS = {
             {0, 1, 2, 3, 4, 5, 6, 12, 27},                                // 家里养的
-            {8, 9, 10, 11, 13, 23, 32, 33, 34},                           // 大野兽
+            {8, 9, 10, 11, 13, 23, 30, 31, 32, 33, 34},                   // 大野兽（含松鼠、刺猬）
             {15, 17, 19, 25, 28, 29, 39},                                 // 小鸟、飞虫
-            {7, 14, 16, 18, 20, 21, 22, 24, 26, 30, 31, 35, 36, 37, 38},  // 爬的、水里的
+            {7, 16, 18, 20, 21, 26, 35, 36},                              // 爬的、小虫
+            {14, 24, 37, 38},                                             // 水里游的
             {40, 41, 42, 43, 44, 45, 46},                                 // 职业
             {47, 48, 49, 50, 53, 54, 55},                                 // 车、工具、家电
             {51, 52, 56, 57, 58, 59, 60, 61, 62, 63, 64},                 // 吃的
@@ -162,10 +163,14 @@ public class GameView extends View {
         }
     }
 
-    /** 认一认的四个难度档：选项个数。连对两题升一档，答错降一档。 */
-    private static final int[] ANIMAL_OPTS = {2, 3, 4, 6};
-    private static final String PREF = "babygame";
-    private static final String PREF_ANIMAL_LEVEL = "animal_level";
+    /**
+     * 认一认一轮的难度曲线：每档出 2 题，选项数依次 2/3/4/6/9，一轮正好 10 题。
+     * 第 1~2 题 2 选一，第 3~4 题 3 选一，第 5~6 题 4 选一，
+     * 第 7~8 题 6 选一，第 9~10 题 9 选一，第 11 题回到 2 选一。
+     */
+    private static final int[] ANIMAL_OPTS = {2, 3, 4, 6, 9};
+    private static final int ANIMAL_PER_LEVEL = 2;      // 每档出几题
+    private static final int ANIMAL_ROUND = ANIMAL_OPTS.length * ANIMAL_PER_LEVEL;  // 一轮 10 题
 
     private static final int[] COLORS = {
             0xFFE53935, 0xFFFDD835, 0xFF1E88E5,
@@ -213,7 +218,7 @@ public class GameView extends View {
             "找一找，哪个是粗的？", "找一找，哪个是细的？",
     };
 
-    private static final int MAX_CARDS = 6;
+    private static final int MAX_CARDS = 9;
     private static final int HOME_CARDS = 6;
 
     /**
@@ -268,8 +273,7 @@ public class GameView extends View {
     private String promptKey = "";
     private int streak = 0;
     private int totalRight = 0;
-    private int animalLevel = 0;      // 认一认难度档（0~3），会记住，下次打开接着上次的难度
-    private int animalStreak = 0;     // 当前档位已连对几题
+    private int animalStep = 0;       // 本轮第几题（0~9），决定这一题出几个选项
     private boolean partyPending = false;
 
     private long lastFrame = 0L;
@@ -341,9 +345,6 @@ public class GameView extends View {
         for (int i = 0; i < MAX_CARDS; i++) {
             cards[i] = new RectF();
         }
-        animalLevel = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                .getInt(PREF_ANIMAL_LEVEL, 0);
-        if (animalLevel < 0 || animalLevel >= ANIMAL_OPTS.length) animalLevel = 0;
         pText.setTypeface(Typeface.DEFAULT_BOLD);
         pText.setTextAlign(Paint.Align.CENTER);
         pText.setColor(0xFF000000);
@@ -381,7 +382,7 @@ public class GameView extends View {
     private void startMode(int m) {
         mode = m;
         streak = 0;
-        animalStreak = 0;
+        animalStep = 0;      // 每次进来都从「2 选一」重新走一遍曲线
         totalRight = 0;
         parts.clear();
         lastTgt = -1;
@@ -422,8 +423,9 @@ public class GameView extends View {
         int n = streak < 2 ? 2 : 3;   // 其他玩法：连对两个后从二选一升到三选一
 
         if (mode == M_ANIMAL) {
-            // 认一认走自己的难度档：选项 2 / 3 / 4 / 6 个，干扰项从同类里挑
-            int cnt = ANIMAL_OPTS[animalLevel];
+            // 认一认按固定曲线走：一轮 10 题，选项 2/2/3/3/4/4/6/6/9/9
+            int level = Math.min(ANIMAL_OPTS.length - 1, animalStep / ANIMAL_PER_LEVEL);
+            int cnt = ANIMAL_OPTS[level];
             int tgt = pickTarget(null, ANIMALS.length);
             curTgt = tgt;
             List<Integer> idx = animalOptions(tgt, cnt);
@@ -439,6 +441,7 @@ public class GameView extends View {
             }
             prompt = "找一找，哪个是" + ANIMALS[tgt][1] + "？";
             promptKey = "a" + tgt + "q";
+            animalStep = (animalStep + 1) % ANIMAL_ROUND;   // 出完第 10 题回到 2 选一
         } else if (mode == M_COLOR) {
             List<Integer> idx = pickDistinct(COLORS.length, n);
             int tgt = pickTarget(idx, COLORS.length);
@@ -586,12 +589,6 @@ public class GameView extends View {
         return chosen;
     }
 
-    /** 认一认的难度档记到 SharedPreferences，下次打开还是这个难度。 */
-    private void saveAnimalLevel() {
-        getContext().getSharedPreferences(PREF, Context.MODE_PRIVATE)
-                .edit().putInt(PREF_ANIMAL_LEVEL, animalLevel).apply();
-    }
-
     // ---------------------------------------------------------------- 交互
 
     @Override
@@ -705,15 +702,6 @@ public class GameView extends View {
         if (i == correctIdx) {
             streak++;
             totalRight++;
-            if (mode == M_ANIMAL) {
-                // 认一认：连对两题升一档（选项更多、干扰项更像），最高 6 选一
-                animalStreak++;
-                if (animalStreak >= 2 && animalLevel < ANIMAL_OPTS.length - 1) {
-                    animalLevel++;
-                    animalStreak = 0;
-                    saveAnimalLevel();
-                }
-            }
             o.pop = 1f;
             burst(cards[i].centerX(), cards[i].centerY());
 
@@ -742,14 +730,6 @@ public class GameView extends View {
             }
         } else {
             o.shake = 420f;
-            if (mode == M_ANIMAL) {
-                // 认一认：答错退回上一档，别让孩子一直卡在 6 选一里
-                animalStreak = 0;
-                if (animalLevel > 0) {
-                    animalLevel--;
-                    saveAnimalLevel();
-                }
-            }
             host.say("w" + rnd.nextInt(3));    // 答错了，再试一次 / 不对哦…
         }
         invalidate();
