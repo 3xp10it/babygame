@@ -141,6 +141,29 @@ for i, c in enumerate(COLORS):
     add("c%dq" % i, "找一找，%s，在哪里？" % c)
     add("c%dc" % i, "答对了，%s是%s的" % (COLOR_THINGS[i], c))
 
+# 认一认内置的三种新题型：形状 / 表情 / 叫声
+SHAPES = ["圆形", "三角形", "正方形", "长方形", "椭圆形", "星形", "心形", "菱形"]
+FACES = ["开心", "生气", "难过", "惊讶", "害怕", "困了", "得意", "害羞"]
+for i, s in enumerate(SHAPES):
+    add("g%dq" % i, "找一找，%s，在哪里？" % s)
+    add("g%dc" % i, "答对了，%s" % s)
+for i, f in enumerate(FACES):
+    add("f%dq" % i, "找一找，哪个小朋友%s？" % f)
+    add("f%dc" % i, "答对了，%s" % f)
+
+# 有明确叫声的动物在 ANIMALS 里的下标，顺序必须和 GameView.java 的 SOUND_IDX 一致。
+# 前缀用 v：s 已经被「数一数」里的三角形占用了，撞名会把题目语音覆盖掉。
+SOUND_IDX = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 18, 19, 23, 24, 27, 28, 29, 37, 38, 39]
+SOUND_FIX = {4: "哞", 18: "嘶嘶"}   # 原描述是「产奶」「嘶嘶的声音」，不适合当叫声
+for i, k in enumerate(SOUND_IDX):
+    s = SOUND_FIX.get(k, ANIMALS[k][1])
+    add("v%dq" % i, "听一听，是谁在叫？" + s)
+    add("v%df" % i, s)
+
+# 两个新板块的开场提示
+add("m0q", "翻一翻，找一样的")
+add("t0q", "把小动物送回家")
+
 # 数一数：5 种物体 × 数量 1~10（题目 + 答对）
 # 前缀：n=苹果 e=鸡蛋 b=面包 l=棒棒糖 s=三角形（奶酪的楔形图案当作三角形）
 COUNT_ITEMS = [
