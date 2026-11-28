@@ -35,7 +35,8 @@ import java.util.Random;
  *
  * 设计原则（针对 2-5 岁）：
  *   - 答错不惩罚，只是抖一下 + "再试一次"，绝不扣分、不结束
- *   - 选项从 2 个起步，连对 2 个后升到 3 个
+ *   - 选项从 2 个起步，连对 2 个后升到 3 个；认一认单独一套 2/3/4/6 四档难度，
+ *     连对两题升一档、答错降一档，难度会记住，干扰项优先从同类里挑
  *   - 所有可点区域都不小于 120dp
  *   - 每个动作都有即时反馈：缩放弹跳 + 彩纸 + 语音
  *   - 拼图必须把碎片拖到它自己那个格子上（重叠超过 35% 才吸附），
@@ -133,6 +134,38 @@ public class GameView extends View {
             {"🌧️", "下雨", "哗啦啦"},
             {"⛈️", "打雷", "轰隆隆"},
     };
+
+    /**
+     * 认一认的同类分组（存的是 ANIMALS 的下标）。难度上去以后干扰项只从同一组里挑，
+     * 孩子得真听清名字、看清样子，而不是靠「一个是动物一个是水果」蒙对。
+     */
+    private static final int[][] ANIMAL_GROUPS = {
+            {0, 1, 2, 3, 4, 5, 6, 12, 27},                                // 家里养的
+            {8, 9, 10, 11, 13, 23, 32, 33, 34},                           // 大野兽
+            {15, 17, 19, 25, 28, 29, 39},                                 // 小鸟、飞虫
+            {7, 14, 16, 18, 20, 21, 22, 24, 26, 30, 31, 35, 36, 37, 38},  // 爬的、水里的
+            {40, 41, 42, 43, 44, 45, 46},                                 // 职业
+            {47, 48, 49, 50, 53, 54, 55},                                 // 车、工具、家电
+            {51, 52, 56, 57, 58, 59, 60, 61, 62, 63, 64},                 // 吃的
+            {65, 66, 67},                                                 // 天气
+    };
+
+    /** 每个词属于哪一组，-1 = 没归组（抽干扰项时退回全库）。 */
+    private static final int[] ANIMAL_GROUP_OF = new int[ANIMALS.length];
+
+    static {
+        java.util.Arrays.fill(ANIMAL_GROUP_OF, -1);
+        for (int g = 0; g < ANIMAL_GROUPS.length; g++) {
+            for (int k : ANIMAL_GROUPS[g]) {
+                if (k >= 0 && k < ANIMAL_GROUP_OF.length) ANIMAL_GROUP_OF[k] = g;
+            }
+        }
+    }
+
+    /** 认一认的四个难度档：选项个数。连对两题升一档，答错降一档。 */
+    private static final int[] ANIMAL_OPTS = {2, 3, 4, 6};
+    private static final String PREF = "babygame";
+    private static final String PREF_ANIMAL_LEVEL = "animal_level";
 
     private static final int[] COLORS = {
             0xFFE53935, 0xFFFDD835, 0xFF1E88E5,
@@ -235,6 +268,8 @@ public class GameView extends View {
     private String promptKey = "";
     private int streak = 0;
     private int totalRight = 0;
+    private int animalLevel = 0;      // 认一认难度档（0~3），会记住，下次打开接着上次的难度
+    private int animalStreak = 0;     // 当前档位已连对几题
     private boolean partyPending = false;
 
     private long lastFrame = 0L;
@@ -306,6 +341,9 @@ public class GameView extends View {
         for (int i = 0; i < MAX_CARDS; i++) {
             cards[i] = new RectF();
         }
+        animalLevel = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .getInt(PREF_ANIMAL_LEVEL, 0);
+        if (animalLevel < 0 || animalLevel >= ANIMAL_OPTS.length) animalLevel = 0;
         pText.setTypeface(Typeface.DEFAULT_BOLD);
         pText.setTextAlign(Paint.Align.CENTER);
         pText.setColor(0xFF000000);
@@ -343,6 +381,7 @@ public class GameView extends View {
     private void startMode(int m) {
         mode = m;
         streak = 0;
+        animalStreak = 0;
         totalRight = 0;
         parts.clear();
         lastTgt = -1;
@@ -380,12 +419,14 @@ public class GameView extends View {
         reminded = false;
         showShape = 0;
 
-        int n = streak < 2 ? 2 : 3;   // 连对两个后从二选一升到三选一
+        int n = streak < 2 ? 2 : 3;   // 其他玩法：连对两个后从二选一升到三选一
 
         if (mode == M_ANIMAL) {
-            List<Integer> idx = pickDistinct(ANIMALS.length, n);
-            int tgt = pickTarget(idx, ANIMALS.length);
+            // 认一认走自己的难度档：选项 2 / 3 / 4 / 6 个，干扰项从同类里挑
+            int cnt = ANIMAL_OPTS[animalLevel];
+            int tgt = pickTarget(null, ANIMALS.length);
             curTgt = tgt;
+            List<Integer> idx = animalOptions(tgt, cnt);
             for (int k : idx) {
                 Opt o = new Opt();
                 o.kind = 0;
@@ -511,6 +552,46 @@ public class GameView extends View {
         return new ArrayList<Integer>(all.subList(0, Math.min(n, total)));
     }
 
+    /**
+     * 认一认：以 tgt 为答案，凑够 n 个选项。
+     * 干扰项先在同一组里挑（小狗配小猫、苹果配香蕉），组里不够再跨组补齐，最后打乱位置。
+     */
+    private List<Integer> animalOptions(int tgt, int n) {
+        List<Integer> chosen = new ArrayList<Integer>();
+        chosen.add(tgt);
+        int g = (tgt >= 0 && tgt < ANIMAL_GROUP_OF.length) ? ANIMAL_GROUP_OF[tgt] : -1;
+        if (g >= 0) {
+            List<Integer> same = new ArrayList<Integer>();
+            for (int k : ANIMAL_GROUPS[g]) {
+                if (k != tgt && k >= 0 && k < ANIMALS.length) same.add(k);
+            }
+            Collections.shuffle(same, rnd);
+            for (int k : same) {
+                if (chosen.size() >= n) break;
+                chosen.add(k);
+            }
+        }
+        if (chosen.size() < n) {
+            List<Integer> rest = new ArrayList<Integer>();
+            for (int k = 0; k < ANIMALS.length; k++) {
+                if (!chosen.contains(k)) rest.add(k);
+            }
+            Collections.shuffle(rest, rnd);
+            for (int k : rest) {
+                if (chosen.size() >= n) break;
+                chosen.add(k);
+            }
+        }
+        Collections.shuffle(chosen, rnd);
+        return chosen;
+    }
+
+    /** 认一认的难度档记到 SharedPreferences，下次打开还是这个难度。 */
+    private void saveAnimalLevel() {
+        getContext().getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .edit().putInt(PREF_ANIMAL_LEVEL, animalLevel).apply();
+    }
+
     // ---------------------------------------------------------------- 交互
 
     @Override
@@ -624,6 +705,15 @@ public class GameView extends View {
         if (i == correctIdx) {
             streak++;
             totalRight++;
+            if (mode == M_ANIMAL) {
+                // 认一认：连对两题升一档（选项更多、干扰项更像），最高 6 选一
+                animalStreak++;
+                if (animalStreak >= 2 && animalLevel < ANIMAL_OPTS.length - 1) {
+                    animalLevel++;
+                    animalStreak = 0;
+                    saveAnimalLevel();
+                }
+            }
             o.pop = 1f;
             burst(cards[i].centerX(), cards[i].centerY());
 
@@ -652,6 +742,14 @@ public class GameView extends View {
             }
         } else {
             o.shake = 420f;
+            if (mode == M_ANIMAL) {
+                // 认一认：答错退回上一档，别让孩子一直卡在 6 选一里
+                animalStreak = 0;
+                if (animalLevel > 0) {
+                    animalLevel--;
+                    saveAnimalLevel();
+                }
+            }
             host.say("w" + rnd.nextInt(3));    // 答错了，再试一次 / 不对哦…
         }
         invalidate();
@@ -841,7 +939,8 @@ public class GameView extends View {
             return;
         }
 
-        int cols = n <= 3 ? n : 3;
+        // 4 个选项排 2x2，5~6 个排 3 列，别出现「3 个一排 + 1 个孤零零」的排法
+        int cols = n <= 3 ? n : (n == 4 ? 2 : 3);
         int rows = (n + cols - 1) / cols;
         float top = ty + dp(20);
         float bottom = h - dp(16);
