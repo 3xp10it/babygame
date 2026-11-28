@@ -137,7 +137,8 @@ for i, (name, sound, desc) in enumerate(ANIMALS):
     add("a%df" % i, "%s，%s" % (name, sound))   # 自由玩：名字 + 叫声
 
 for i, c in enumerate(COLORS):
-    add("c%dq" % i, "找一找，哪个是，%s？" % c)
+    # 颜色题问「X色在哪里」，颜色词前后各留一个停顿，孩子听得更清
+    add("c%dq" % i, "找一找，%s，在哪里？" % c)
     add("c%dc" % i, "答对了，%s是%s的" % (COLOR_THINGS[i], c))
 
 # 数一数：5 种物体 × 数量 1~10（题目 + 答对）

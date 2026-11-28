@@ -455,7 +455,7 @@ public class GameView extends View {
                 opts.add(o);
                 if (k == tgt) correctIdx = opts.size() - 1;
             }
-            prompt = "找一找，哪个是" + COLOR_NAMES[tgt] + "？";
+            prompt = "找一找，" + COLOR_NAMES[tgt] + "在哪里？";
             promptKey = "c" + tgt + "q";
         } else if (mode == M_COUNT) {
             // 数一数：苹果/鸡蛋/面包/棒棒糖/三角形 五种物体混合出现
