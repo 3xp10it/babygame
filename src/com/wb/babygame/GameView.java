@@ -3990,12 +3990,10 @@ public class GameView extends View {
         } else if (e.startsWith("@")) {
             drawCustomAnimal(c, e, r.centerX(), r.centerY(), size);
         } else {
-            pText.setColor(0xFF000000);
-            pText.setTextSize(size);
-            if (e.codePointCount(0, e.length()) > 1) {
-                pText.setTextSize(size * 0.72f);
-            }
-            drawCenter(c, e, r.centerX(), r.centerY());
+            // 和选项卡、翻翻牌、喂小动物统一走标准化 PNG：
+            // 系统字体在 MuMu 上的 🐛 是橙红色那条，打包 PNG 是绿色带条纹那条，
+            // 同一个动物在两处显示不同版本，宝宝会认成两只不同的虫。
+            drawEmojiBox(c, e, r.centerX(), r.centerY(), size * 0.82f);
         }
     }
 
@@ -4106,11 +4104,12 @@ public class GameView extends View {
 
     // ---------------------------------------------------------------- 捉迷藏
 
-    /** 捉迷藏出题：一只动物藏在灌木后只露局部，下方给 2~4 个动物选项，
+    /** 捉迷藏出题：一只动物藏在灌木后只露局部，下方给动物选项，
      *  让宝宝选出「躲在里面的是谁」。一轮 10 题，难度递进：
-     *  step 0-1：2 选 1，露大半身；step 2-3：3 选 1，露大半身；
-     *  step 4-5：3 选 1，只露头顶；step 6-7：4 选 1，只露头顶；
-     *  step 8-9：4 选 1，只露一点。第 11 题回到第 1 档。 */
+     *  选项数按 2/3/4/6/9 走（和认一认同一条曲线），目标从全部动物里挑，
+     *  干扰项同类优先；遮挡程度 0/1/2 = 露一半/约四成/约三成。
+     *  再少就完全看不清了（之前实测过），所以靠选项数和目标池加难度。
+     *  第 11 题回到第 1 档。 */
     private void startHide() {
         screen = PLAY;
         opts.clear();
@@ -4122,20 +4121,16 @@ public class GameView extends View {
         repeatBtn.set(0f, 0f, 0f, 0f);
         curQuestionType = QT_NAME;
 
-        int cnt;
-        if (hideStep < 2)       { hideLevel = 0; cnt = 2; }
-        else if (hideStep < 4)  { hideLevel = 0; cnt = 3; }
-        else if (hideStep < 6)  { hideLevel = 1; cnt = 3; }
-        else if (hideStep < 8)  { hideLevel = 1; cnt = 4; }
-        else                    { hideLevel = 2; cnt = 4; }
+        int level = Math.min(ANIMAL_OPTS.length - 1, hideStep / ANIMAL_PER_LEVEL);
+        int cnt = ANIMAL_OPTS[level];
+        // 遮挡：0~1 档露一半，2~3 档露约四成，4 档露约三成
+        hideLevel = level < 2 ? 0 : (level < 4 ? 1 : 2);
 
-        // 目标从宝宝熟悉的前 20 种动物里挑，尽量别和上题相同
+        // 目标从全部动物里挑（ANIMALS 前 40 项是动物，后面是职业/车工具/食物/天气），
+        // 别把玉米、葡萄这种「吃的东西」当成「谁躲在里面」的答案。
         List<Integer> pool = new ArrayList<Integer>();
-        for (int i = 0; i < 20; i++) pool.add(i);
-        hideTarget = pickTarget(pool, 20);
-        if (hideTarget == lastTgt) {
-            hideTarget = pickTarget(pool, 20);
-        }
+        for (int i = 0; i < 40; i++) pool.add(i);
+        hideTarget = pickTarget(pool, ANIMALS.length);
         curTgt = hideTarget;
 
         // 选项：目标 + 同类干扰项，打乱；correctIdx 指向目标
@@ -4268,11 +4263,10 @@ public class GameView extends View {
             }
         } else {
             // 难度递进：动物中心相对灌木上缘的偏移 up，露出比例 = up + 0.5。
-            // level0 露一半(up=0)、level1 露约0.4(up=-0.10)、level2 露约0.3(up=-0.20)。
-            // 以前 level0 用 0.34 露出 84% 几乎全露；up=-0.30 时最难档只露 1/5，
-            // 加上叶片曾越过 bushCrest 把它全盖住 → 完全看不出答案（用户实测反馈），
-            // 故最难档放宽到露约 0.3，保证能看到头顶/触角等辨识特征。
-            float up = hideLevel == 0 ? 0.0f : (hideLevel == 1 ? -0.10f : -0.20f);
+            // 用户反馈露太多一看就知道：前面档位往下压，但最难档保持能认出头顶/条纹。
+            // level0 露约0.40(up=-0.10)、level1 露约0.34(up=-0.16)、level2 露约0.28(up=-0.22)。
+            // 实测 up=-0.24 时最难档只剩一点点头顶、认不出是什么动物，所以取 -0.22 收在 28%。
+            float up = hideLevel == 0 ? -0.10f : (hideLevel == 1 ? -0.16f : -0.22f);
             acy = bushCrest - animalSize * up;
         }
         drawAnimalOnCard(c, hideTarget,
@@ -4336,17 +4330,26 @@ public class GameView extends View {
         c.save();
         c.clipRect(cx - bw * 0.75f, topY, cx + bw * 0.75f, baseY + bh * 0.35f);
 
-        // 1) 不规则剪影打底，确保完全盖住动物下半身
-        Path base = new Path();
-        base.moveTo(cx - bw * 0.52f, baseY);
-        base.quadTo(cx - bw * 0.58f, topY + bh * 0.34f, cx - bw * 0.36f, topY + bh * 0.10f);
-        base.quadTo(cx - bw * 0.22f, topY + bh * 0.02f, cx - bw * 0.06f, topY + bh * 0.14f);
-        base.quadTo(cx + bw * 0.12f, topY + bh * 0.01f, cx + bw * 0.30f, topY + bh * 0.15f);
-        base.quadTo(cx + bw * 0.56f, topY + bh * 0.28f, cx + bw * 0.52f, baseY);
-        base.close();
+        // 1) 剪影打底：用一块圆角底 + 一排相互重叠的椭圆拼出灌木冠。
+        // 同色椭圆叠加没有接缝，边缘是连续圆弧，比之前 quadTo 拼出来的尖角平滑。
+        // 所有椭圆顶端都留在 topY 下方，绝不越线盖掉动物头顶。
         pFill.setStyle(Paint.Style.FILL);
         pFill.setColor(0xFF2E7D32);
-        c.drawPath(base, pFill);
+        c.drawRoundRect(new RectF(cx - bw * 0.52f, topY + bh * 0.30f,
+                cx + bw * 0.52f, baseY + bh * 0.05f),
+                bw * 0.26f, bw * 0.26f, pFill);
+        float[][] blobs = {
+                {-0.40f, 0.44f, 0.20f, 0.28f},
+                {-0.22f, 0.38f, 0.24f, 0.30f},
+                { 0.00f, 0.36f, 0.28f, 0.30f},
+                { 0.22f, 0.38f, 0.24f, 0.30f},
+                { 0.40f, 0.44f, 0.20f, 0.28f},
+        };
+        for (float[] b : blobs) {
+            float bx = cx + b[0] * bw, by = topY + b[1] * bh;
+            c.drawOval(bx - b[2] * bw, by - b[3] * bh,
+                    bx + b[2] * bw, by + b[3] * bh, pFill);
+        }
 
         // 2) 多层叶片（深浅交错，带叶脉高光）
         // 顶部两排的 cy 抬到 0.32~0.44，保证叶片最高点不低于 topY。
