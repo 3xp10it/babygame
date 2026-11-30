@@ -308,7 +308,7 @@ public class GameView extends View {
     /** 比一比的 12 道题；下标和 assets 里的 p{i}q / p{i}c 一一对应 */
     private static final String[] COMPARE_PROMPTS = {
             "找一找，哪个是大的？", "找一找，哪个是小的？",
-            "找一找，哪个是高的？", "找一找，哪个是低的？",
+            "找一找，哪个是高的？", "找一找，哪个是矮的？",
             "找一找，哪个是胖的？", "找一找，哪个是瘦的？",
             "找一找，哪边多？",   "找一找，哪边少？",
             "找一找，哪个是长的？", "找一找，哪个是短的？",
@@ -1513,9 +1513,6 @@ public class GameView extends View {
 
             drawModeButton(c, randBtn, "🎲", "随机模式", "10题混合挑战", 0xFFEF6C00);
             drawModeButton(c, focusBtn, "🎯", "专注模式", "单独玩每个游戏", 0xFF1976D2);
-
-            pHint.setTextSize(Math.min(w, h) * 0.030f);
-            c.drawText("家长：选一种玩法 · 按返回键退出", w / 2f, h * 0.955f, pHint);
             return;
         }
 
@@ -1935,11 +1932,8 @@ public class GameView extends View {
             pText.setTextSize(size);
             drawCenter(c, "\uD83C\uDF4E", cx, cy);
         } else if (group == 1) {
-            // 高 / 低：两根柱子，一样宽，高度差很多
-            float towerW = w * 0.34f;
-            float towerH = h * (side == 0 ? 0.78f : 0.38f);
-            drawCompareTower(c, cx, cy + h * 0.22f, towerW, towerH,
-                    side == 0 ? 0xFF42A5F5 : 0xFF66BB6A);
+            // 高 / 矮：两个一样宽、一样颜色的小朋友，脚底对齐，只差身高
+            drawCompareKid(c, cx, cy + h * 0.30f, w, h, side == 0);
         } else if (group == 2) {
             // 胖 / 瘦：两个一样高的小人，只改身体宽度
             drawComparePerson(c, cx, cy, w, h, side == 0);
@@ -1955,13 +1949,13 @@ public class GameView extends View {
                 drawCenter(c, "\uD83C\uDF4E", x0 + k * gap, cy);
             }
         } else if (group == 4) {
-            // 长 / 短：一样粗，长度差很多
-            drawCompareBar(c, cx, cy, w * (side == 0 ? 0.84f : 0.38f),
-                    h * 0.30f, 0xFFFFB74D, true);
+            // 长 / 短：两根一样粗的木棍横着放，一根明显长一根明显短
+            drawCompareLog(c, cx, cy, w * (side == 0 ? 0.86f : 0.40f),
+                    Math.min(w, h) * 0.19f, false);
         } else {
-            // 粗 / 细：一样长，厚度差很多
-            drawCompareBar(c, cx, cy, w * 0.74f,
-                    h * (side == 0 ? 0.44f : 0.13f), 0xFF8D6E63, false);
+            // 粗 / 细：两根一样长的木棍竖着放，一根明显粗一根明显细
+            drawCompareLog(c, cx, cy, h * 0.60f,
+                    w * (side == 0 ? 0.40f : 0.13f), true);
         }
     }
 
@@ -2012,6 +2006,66 @@ public class GameView extends View {
         pFill.setStyle(Paint.Style.FILL);
     }
 
+    /** 比一比·高矮专用：两个一样宽、一样颜色的小朋友，脚底对齐，只差身高。
+     *  颜色/宽度/五官完全一致，唯一的差别就是高矮，避免宝宝靠颜色或胖瘦猜。 */
+    private void drawCompareKid(Canvas c, float cx, float footY,
+                                float w, float h, boolean tall) {
+        float totalH = h * (tall ? 0.80f : 0.46f);   // 总身高，高矮差明显
+        float topY = footY - totalH;
+        float headR = totalH * 0.16f;                // 头随身高等比变化，比例不变
+        float headY = topY + headR;
+        float bodyTop = headY + headR * 0.92f;
+        float bodyBot = footY - totalH * 0.16f;
+        float bodyW = Math.max(dp(20), w * 0.30f);   // 身体同宽（两个都一样）
+        float legTop = bodyBot;
+
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setAlpha(255);
+        pFill.setShader(null);
+        // 腿（深色短裤 + 小腿）
+        pFill.setColor(0xFF37474F);
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(Math.max(dp(5), bodyW * 0.22f));
+        c.drawLine(cx - bodyW * 0.20f, legTop, cx - bodyW * 0.20f, footY - dp(3), pFill);
+        c.drawLine(cx + bodyW * 0.20f, legTop, cx + bodyW * 0.20f, footY - dp(3), pFill);
+        // 鞋
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(0xFF263238);
+        c.drawOval(new RectF(cx - bodyW * 0.42f, footY - dp(9),
+                cx - bodyW * 0.02f, footY), pFill);
+        c.drawOval(new RectF(cx + bodyW * 0.02f, footY - dp(9),
+                cx + bodyW * 0.42f, footY), pFill);
+        // 身体（统一蓝色上衣）
+        pFill.setColor(0xFF42A5F5);
+        c.drawRoundRect(new RectF(cx - bodyW / 2f, bodyTop,
+                cx + bodyW / 2f, bodyBot), bodyW * 0.26f, bodyW * 0.26f, pFill);
+        // 手臂
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(Math.max(dp(4), bodyW * 0.18f));
+        pFill.setColor(0xFFFFCCBC);
+        c.drawLine(cx - bodyW / 2f, bodyTop + totalH * 0.04f,
+                cx - bodyW / 2f - bodyW * 0.16f, bodyBot - totalH * 0.05f, pFill);
+        c.drawLine(cx + bodyW / 2f, bodyTop + totalH * 0.04f,
+                cx + bodyW / 2f + bodyW * 0.16f, bodyBot - totalH * 0.05f, pFill);
+        // 头 + 五官
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(0xFFFFCCBC);
+        c.drawCircle(cx, headY, headR, pFill);
+        // 头发
+        pFill.setColor(0xFF4E342E);
+        c.drawArc(new RectF(cx - headR, headY - headR, cx + headR, headY + headR),
+                185f, 170f, true, pFill);
+        // 眼睛 + 笑嘴
+        pFill.setColor(0xFF3E2723);
+        c.drawCircle(cx - headR * 0.34f, headY + headR * 0.06f, headR * 0.10f, pFill);
+        c.drawCircle(cx + headR * 0.34f, headY + headR * 0.06f, headR * 0.10f, pFill);
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(Math.max(dp(1.5f), headR * 0.09f));
+        c.drawArc(new RectF(cx - headR * 0.42f, headY + headR * 0.14f,
+                cx + headR * 0.42f, headY + headR * 0.62f), 15f, 150f, false, pFill);
+        pFill.setStyle(Paint.Style.FILL);
+    }
+
     private void drawCompareTower(Canvas c, float cx, float bottom,
                                   float w, float h, int color) {
         pFill.setStyle(Paint.Style.FILL);
@@ -2036,6 +2090,64 @@ public class GameView extends View {
         pFill.setColor(0x66FFFFFF);
         c.drawOval(new RectF(cx - w * 0.38f, cy - h * 0.38f,
                 cx - w * 0.08f, cy - h * 0.06f), pFill);
+    }
+
+    /** 比一比·长短/粗细专用：一根立体小木棍，端面画年轮，宝宝一眼能认出是"一根木头"。
+     *  vertical=true 竖直摆（粗细题：一样高，只差直径）；false 横着摆（长短题：一样粗，只差长度）。 */
+    private void drawCompareLog(Canvas c, float cx, float cy,
+                                float len, float thick, boolean vertical) {
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setAlpha(255);
+        pFill.setShader(null);
+
+        // 端面椭圆的"进深"（短轴）：竖直木棍顶面扁椭圆，横放木棍右端窄椭圆。
+        // 关键：端面在长轴方向必须和木身等宽/等高（=thick），否则两侧会露出木身方角。
+        float inset = thick * 0.42f;
+        float bodyW, bodyH, capX, capY, capW, capH;
+        RectF body;
+        if (vertical) {
+            capW = thick;  capH = inset;
+            capX = cx;     capY = cy - len / 2f + inset / 2f;   // 顶面椭圆中心
+            bodyW = thick; bodyH = len - inset / 2f;
+            body = new RectF(cx - bodyW / 2f, capY, cx + bodyW / 2f, capY + bodyH);
+        } else {
+            capW = inset;  capH = thick;
+            capX = cx + len / 2f - inset / 2f;  capY = cy;      // 右端椭圆中心
+            bodyW = len - inset / 2f;  bodyH = thick;
+            body = new RectF(cx - len / 2f, cy - thick / 2f,
+                    cx - len / 2f + bodyW, cy + thick / 2f);
+        }
+
+        // 木身渐变（无阴影）：竖直棍横向渐变、横放棍纵向渐变，做出圆柱立体感
+        int c0 = 0xFFC68A4E, c1 = 0xFFA6652F, c2 = 0xFF7E4A1E;
+        Shader wood = vertical
+                ? new LinearGradient(body.left, 0, body.right, 0,
+                        new int[]{c2, c0, c1}, new float[]{0f, 0.34f, 1f}, Shader.TileMode.CLAMP)
+                : new LinearGradient(0, body.top, 0, body.bottom,
+                        new int[]{c0, c1, c2}, new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
+
+        // 底端封口：用和木身完全相同的渐变画半椭圆，先画椭圆再让木身矩形盖住上半，
+        // 露出的半圆和柱体同色无缝，圆润收尾（不是平底、也不是阴影）。
+        float tailX = vertical ? cx : body.left;
+        float tailY = vertical ? body.bottom : cy;
+        pFill.setShader(wood);
+        c.drawOval(new RectF(tailX - capW / 2f, tailY - capH / 2f,
+                tailX + capW / 2f, tailY + capH / 2f), pFill);
+        c.drawRect(body, pFill);
+        pFill.setShader(null);
+
+        // 端面（圆木横截面）：浅色椭圆 + 两圈年轮，和木身等宽所以没有多余角
+        pFill.setColor(0xFFE8BF86);
+        c.drawOval(new RectF(capX - capW / 2f, capY - capH / 2f,
+                capX + capW / 2f, capY + capH / 2f), pFill);
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(Math.max(dp(1.5f), thick * 0.035f));
+        pFill.setColor(0xFFB98345);
+        c.drawOval(new RectF(capX - capW * 0.34f, capY - capH * 0.34f,
+                capX + capW * 0.34f, capY + capH * 0.34f), pFill);
+        c.drawOval(new RectF(capX - capW * 0.16f, capY - capH * 0.16f,
+                capX + capW * 0.16f, capY + capH * 0.16f), pFill);
+        pFill.setStyle(Paint.Style.FILL);
     }
 
     private void drawCompareBar(Canvas c, float cx, float cy,
@@ -3983,8 +4095,13 @@ public class GameView extends View {
     }
 
     private void drawAnimalOnCard(Canvas c, int k, RectF r) {
+        drawAnimalOnCard(c, k, r, 1f);
+    }
+
+    /** scale：喂小动物卡片里动物偏小，用 >1 放大；其它玩法保持 1。 */
+    private void drawAnimalOnCard(Canvas c, int k, RectF r, float scale) {
         String e = ANIMALS[k][0];
-        float size = Math.min(r.width(), r.height()) * 0.68f;
+        float size = Math.min(r.width(), r.height()) * 0.68f * scale;
         if ("@moth".equals(e)) {
             drawMoth(c, r.centerX(), r.centerY(), size);
         } else if (e.startsWith("@")) {
@@ -4436,9 +4553,10 @@ public class GameView extends View {
         float bob = chew > 0f ? (float) Math.sin(chew * Math.PI * 6) * unit * 0.03f * (1f - chew) : 0f;
 
         // 动物本体（不画"饿/饱"的圆圈，喂对只保留右上角打勾）
-        RectF ar = new RectF(r.left + unit * 0.06f, r.top + unit * 0.12f + bob,
-                r.right - unit * 0.06f, r.bottom - unit * 0.10f + bob);
-        drawAnimalOnCard(c, feedAnimals[i], ar);
+        // 放大动物：卡片里原本只占约 43%，宝宝看不清；放宽内缩 + scale=1.3
+        RectF ar = new RectF(r.left + unit * 0.03f, r.top + unit * 0.06f + bob,
+                r.right - unit * 0.03f, r.bottom - unit * 0.04f + bob);
+        drawAnimalOnCard(c, feedAnimals[i], ar, 1.3f);
 
         // 吃饱打勾
         if (full) {
@@ -4509,9 +4627,60 @@ public class GameView extends View {
             drawWorm(c, cx, cy, size);      // 蚯蚓：细长弯曲的身体（小鸭）
             return;
         }
+        if (type == FOOD_BUG) {
+            // 毛毛虫：强制走标准化 PNG，和认一认里的毛毛虫是同一只。
+            // 不能用 drawCenter——MuMu 有系统 🐛 字形会画成红棕多足虫，和认一认不一致。
+            drawEmojiBox(c, "🐛", cx, cy, size * 1.05f);
+            return;
+        }
+        if (type == FOOD_CORN) {
+            // 玉米：各设备系统字形大小差很多（MuMu 偏大、ColorOS 偏小），
+            // 强制走 Noto 标准化 PNG，和其它食物一样大小一致。
+            drawEmojiBox(c, "🌽", cx, cy, size * 0.92f);
+            return;
+        }
         pText.setColor(0xFF000000);
         pText.setTextSize(size);
-        drawCenter(c, FOOD_EMOJI[type], cx, cy);
+        drawFoodEmoji(c, FOOD_EMOJI[type], cx, cy, size);
+    }
+
+    /** 食物盘 emoji：按字形实际边界缩放到统一视觉大小。
+     *  不同 emoji 字形本身差很多（🌽 饱满、🐟 扁），同一个 textSize 会让玉米显得特别大。
+     *  系统有字形就量边界缩放；没有就回退标准化 PNG。 */
+    private void drawFoodEmoji(Canvas c, String s, float cx, float cy, float box) {
+        String png = emojiPngName(s);
+        boolean sysHas = false;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                String probe = (s.indexOf('‍') >= 0)
+                        ? s
+                        : new String(Character.toChars(s.codePointAt(0)));
+                sysHas = pText.hasGlyph(probe);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!sysHas && png != null && img(png) != null) {
+            drawEmojiBox(c, s, cx, cy, box * 0.90f);
+            return;
+        }
+        // 大小：getTextBounds 量字形高度做归一化（只对无系统字形时的兜底字号有效，
+        // 但保留无妨）；玉米这种系统字形偏大的在调用处单独系数处理。
+        float base = 100f;
+        pText.setTextSize(base);
+        Rect tb = new Rect();
+        pText.getTextBounds(s, 0, s.length(), tb);
+        int gh = tb.height();
+        float ts = (gh > 0) ? (base * (box * 0.92f) / gh) : (box * 0.92f);
+
+        // 水平居中：用 setTextAlign(CENTER) 让系统按 emoji 字形自然居中。
+        // 不能用 getTextBounds 的 centerX 修正——它对 emoji 量的是默认字体边界，
+        // 与 fallback 实际绘制位置不符，会把食物整体推向左。
+        Paint.Align oldAlign = pText.getTextAlign();
+        pText.setTextAlign(Paint.Align.CENTER);
+        pText.setTextSize(ts);
+        Paint.FontMetrics fm = pText.getFontMetrics();
+        c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, pText);
+        pText.setTextAlign(oldAlign);
     }
 
     /** 谷子：一把金黄谷粒撒在地上（无碗、无地面斑，托盘底色就是地）。
@@ -4821,70 +4990,67 @@ public class GameView extends View {
                 cx + u * 0.76f, cy + u * 0.22f), pFill);
     }
 
-    /** 松果（松塔）：棕褐色椭圆，一层层交错的瓦状鳞片，顶端收尖（松鼠的食物）。 */
+    /** 松果（松塔）：细长卵形，表面一层层圆钝的叠瓦状鳞片，每片下半嵌一块浅棕盾面 + 小脐点。
+     *  鳞片是圆角瓦片不是尖菱形，一片压一片——这是真实松果的质感。 */
     private void drawPinecone(Canvas c, float cx, float cy, float s) {
         float u = s * 0.46f;
-        // 松果整体是上窄下圆的卵形，先用深棕底把轮廓垫出来（填住鳞片缝隙）
+        // 细长卵形底：上收尖、中下部最宽、底部圆
+        float hw = u * 0.52f;
         Path silhouette = new Path();
-        silhouette.moveTo(cx, cy - u * 0.98f);                       // 顶尖
-        silhouette.cubicTo(cx + u * 0.42f, cy - u * 0.86f, cx + u * 0.66f, cy - u * 0.20f,
-                cx + u * 0.62f, cy + u * 0.34f);
-        silhouette.cubicTo(cx + u * 0.58f, cy + u * 0.82f, cx + u * 0.30f, cy + u * 1.00f,
-                cx, cy + u * 1.02f);                                // 圆底
-        silhouette.cubicTo(cx - u * 0.30f, cy + u * 1.00f, cx - u * 0.58f, cy + u * 0.82f,
-                cx - u * 0.62f, cy + u * 0.34f);
-        silhouette.cubicTo(cx - u * 0.66f, cy - u * 0.20f, cx - u * 0.42f, cy - u * 0.86f,
-                cx, cy - u * 0.98f);
+        silhouette.moveTo(cx, cy - u * 1.16f);
+        silhouette.cubicTo(cx + hw * 0.55f, cy - u * 1.02f, cx + hw, cy - u * 0.40f,
+                cx + hw, cy + u * 0.22f);
+        silhouette.cubicTo(cx + hw, cy + u * 0.78f, cx + hw * 0.55f, cy + u * 1.10f,
+                cx, cy + u * 1.12f);
+        silhouette.cubicTo(cx - hw * 0.55f, cy + u * 1.10f, cx - hw, cy + u * 0.78f,
+                cx - hw, cy + u * 0.22f);
+        silhouette.cubicTo(cx - hw, cy - u * 0.40f, cx - hw * 0.55f, cy - u * 1.02f,
+                cx, cy - u * 1.16f);
         silhouette.close();
-        pFill.setColor(0xFF5D3A21);
+        pFill.setColor(0xFF4A2E18);
         c.drawPath(silhouette, pFill);
 
-        // 木质鳞片像屋瓦一样交叠：从最底一排往上画，上排盖住下排的上缘，
-        // 下排的鳞片尖露在外面——这是松果最典型的特征。
-        int rows = 8;
-        pSceneLine.setColor(0xFF4E2E18);
-        pSceneLine.setStrokeWidth(dp(1f));
+        // 圆钝叠瓦状鳞片：从下往上画，上排盖住下排上缘，左右交错
+        int rows = 9;
+        pSceneLine.setColor(0xFF3A2412);
+        pSceneLine.setStrokeWidth(Math.max(dp(1.2f), u * 0.024f));
         for (int r = rows - 1; r >= 0; r--) {
-            float t = r / (float) (rows - 1);        // 0 顶 → 1 底
-            float y = cy + u * (-0.74f + 1.52f * t);
-            float halfW = u * (0.30f + 0.32f * t);   // 顶端窄、底部宽
-            int cnt = Math.max(2, Math.round(halfW * 2f / (u * 0.24f)));
-            if ((r & 1) == 1) cnt = Math.max(2, cnt - 1);   // 交错：奇行少一片
+            float t = r / (float) (rows - 1);          // 0 顶 → 1 底
+            float y = cy + u * (-0.88f + 1.82f * t);
+            float halfW = hw * (0.30f + 0.70f * (float) Math.sin(Math.PI * (0.12f + 0.80f * t)));
+            int cnt = Math.max(2, Math.round(halfW * 2f / (u * 0.34f)));
+            if ((r & 1) == 1) cnt = Math.max(2, cnt - 1);   // 交错
             float spacing = halfW * 2f / cnt;
-            float sw = spacing * 0.56f;              // 鳞片半宽
-            float sh = u * 0.22f;                    // 鳞片半高（比行距大，形成叠盖）
+            float sw = spacing * 0.56f;                // 瓦片半宽
+            float sh = u * 0.21f;                      // 瓦片半高
             for (int k = 0; k < cnt; k++) {
                 float x = cx - halfW + spacing * (k + 0.5f);
-                // 单片鳞片：上方圆弧顶、下方圆钝尖的木片
+                // 单片圆钝瓦片：上缘圆弧、下缘圆弧收成宽钝边
                 Path sc = new Path();
-                sc.moveTo(x - sw, y - sh * 0.30f);
-                sc.quadTo(x, y - sh * 0.78f, x + sw, y - sh * 0.30f);   // 上缘圆弧
-                sc.quadTo(x + sw * 0.92f, y + sh * 0.42f, x, y + sh * 0.72f); // 右下到钝尖
-                sc.quadTo(x - sw * 0.92f, y + sh * 0.42f, x - sw, y - sh * 0.30f);
+                sc.moveTo(x - sw, y - sh * 0.20f);
+                sc.quadTo(x - sw * 0.92f, y - sh * 0.96f, x, y - sh * 0.92f);
+                sc.quadTo(x + sw * 0.92f, y - sh * 0.96f, x + sw, y - sh * 0.20f);
+                sc.quadTo(x + sw * 0.92f, y + sh * 0.72f, x, y + sh * 0.88f);
+                sc.quadTo(x - sw * 0.92f, y + sh * 0.72f, x - sw, y - sh * 0.20f);
                 sc.close();
-                // 鳞片颜色深浅交错，有木质感
-                pFill.setColor(((r + k) & 1) == 0 ? 0xFF8B5A2B : 0xFF9C6836);
+                pFill.setColor(((r + k) & 1) == 0 ? 0xFF8A5C32 : 0xFF7C5029);
                 c.drawPath(sc, pFill);
-                c.drawPath(sc, pSceneLine);          // 细描边分出每片
-                // 鳞片露出的一块浅棕色盾片（真实松果每片末端是一块近三角形的木盾），
-                // 三角形朝下、上缘圆弧，不画成椭圆以免像眼睛
-                pFill.setColor(0xFFC29560);
-                Path shield = new Path();
-                shield.moveTo(x - sw * 0.52f, y + sh * 0.06f);
-                shield.quadTo(x, y - sh * 0.06f, x + sw * 0.52f, y + sh * 0.06f);
-                shield.quadTo(x + sw * 0.34f, y + sh * 0.52f, x, y + sh * 0.66f);
-                shield.quadTo(x - sw * 0.34f, y + sh * 0.52f, x - sw * 0.52f, y + sh * 0.06f);
-                shield.close();
-                c.drawPath(shield, pFill);
-                // 盾片中央一个小脐（鳞片尖），深棕色小点
-                pFill.setColor(0xFF7A4A24);
-                c.drawCircle(x, y + sh * 0.24f, Math.max(dp(1.6f), sw * 0.09f), pFill);
+                c.drawPath(sc, pSceneLine);
+                // 下半部浅棕盾面：横向宽椭圆（真实松果每片末端的木盾）
+                RectF shield = new RectF(x - sw * 0.80f, y - sh * 0.04f,
+                        x + sw * 0.80f, y + sh * 0.86f);
+                pFill.setColor(0xFFCCA672);
+                c.drawOval(shield, pFill);
+                // 盾面顶端一个小脐点（深棕）
+                pFill.setColor(0xFF6B4526);
+                c.drawCircle(x, y + sh * 0.30f,
+                        Math.max(dp(1.2f), sw * 0.10f), pFill);
             }
         }
-        // 顶端残留的短小果柄
-        pFill.setColor(0xFF5D3A21);
-        c.drawRoundRect(new RectF(cx - u * 0.07f, cy - u * 1.14f,
-                cx + u * 0.07f, cy - u * 0.92f), u * 0.06f, u * 0.06f, pFill);
+        // 顶端短果柄
+        pFill.setColor(0xFF4A2E18);
+        c.drawRoundRect(new RectF(cx - u * 0.08f, cy - u * 1.30f,
+                cx + u * 0.08f, cy - u * 1.06f), u * 0.07f, u * 0.07f, pFill);
     }
 
     /** 毛毛虫：一条连续饱满、微微弯曲的黄绿色身体，一节节靠色块和弧形分界线体现，
