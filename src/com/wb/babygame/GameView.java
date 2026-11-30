@@ -33,7 +33,7 @@ import java.util.Random;
  *   M_COMPARE 比一比：大/小、高/低、胖/瘦、多/少、长/短、粗/细
  *   M_PUZZLE  拼图：把打散的图片碎片拖回原位（2x2 起步，连对两次升 3x3）
  *   M_MEMORY  翻翻牌：两两配对找一样的图（6/8/12 张）
- *   M_SORT    分一分：把小动物拖进对应的家（2/3 类）
+ *   M_SORT    喂小动物：把食物拖给爱吃它的动物（常识配对，2→4 只递进、高难度撤气泡加干扰）
  *
  * 设计原则（针对 2-5 岁）：
  *   - 答错不惩罚，只是抖一下 + "再试一次"，绝不扣分、不结束
@@ -66,6 +66,7 @@ public class GameView extends View {
     private static final int M_PUZZLE = 5;
     private static final int M_MEMORY = 6;    // 翻翻牌：两两配对找一样
     private static final int M_SORT = 7;      // 分一分：把小动物送进对应的家
+    private static final int M_HIDE = 8;      // 捉迷藏：小动物藏在草丛里，找出是谁
 
     /** 认一认的四种题型 */
     private static final int QT_NAME = 0;     // 听名字找图（原来的玩法）
@@ -84,17 +85,31 @@ public class GameView extends View {
 
     /** 8 种基本形状，Canvas 现画 */
     private static final String[] SHAPE_NAMES = {
-            "圆形", "三角形", "正方形", "长方形", "椭圆形", "星形", "心形", "菱形"
+            "圆形", "三角形", "正方形", "长方形", "椭圆形", "五角星形", "心形", "菱形"
     };
 
-    /** 8 种情绪表情，Canvas 现画 */
+    /** 6 种情绪表情，桌面“情绪表情”图片裁切后放在 assets/face0..face5.png。
+     *  用户要求删掉「高兴」（和「喜欢」太像），原「喜欢」那张改叫「开心」放 face0。
+     *  「讨厌」（下标 4）已从出题池移除：题目念作「哪个小朋友讨厌？」有歧义，
+     *  宝宝容易理解成「哪个小朋友惹人讨厌」。图片和语音保留占位，避免后面编号错位。 */
     private static final String[] FACE_NAMES = {
-            "开心", "生气", "难过", "惊讶", "害怕", "困了", "得意", "害羞"
+            "开心", "生气", "难过", "害怕", "讨厌", "困了"
     };
 
-    /** 有明确叫声的动物在 ANIMALS 里的下标；顺序和 gen_voice.py 的 SOUND_IDX 一致 */
+    /** 认一认表情题可用的下标，跳过有歧义的「讨厌」(4)。 */
+    private static final int[] FACE_IDX = {0, 1, 2, 3, 5};
+
+    /** 有清晰叫声的动物在 ANIMALS 里的下标；顺序和 prepare_sounds.py 的 SOURCES 一致。
+     *  螃蟹没有稳定可辨认的叫声，已从叫声题库移除（名字认知题里仍有螃蟹）。
+     *  鲸鱼（tgt 20）也已从出题池移除：真实鲸鸣离小朋友生活太远、辨识度低。
+     *  这里保留数组不变，避免后面的猫头鹰(tgt 21)错位到鲸鱼的音效文件。 */
     private static final int[] SOUND_IDX = {
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 18, 19, 23, 24, 27, 28, 29, 37, 38, 39
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 18, 19, 23, 27, 28, 29, 37, 38, 39
+    };
+
+    /** 叫声题可用的下标，跳过鲸鱼 (20)；其余资源占位保留，编号不变。 */
+    private static final int[] SOUND_TGT_IDX = {
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21
     };
 
     /** 分类题的组名，和 ANIMAL_GROUPS 一一对应 */
@@ -106,9 +121,9 @@ public class GameView extends View {
     /** {emoji, 中文名, 叫声} */
     private static final String[][] ANIMALS = {
             {"🐕", "小狗", "汪汪"},
-            {"@cat", "小猫", "喵喵"},
+            {"🐱", "小猫", "喵喵"},   // 手绘改系统 emoji
             {"🐓", "小鸡", "叽叽"},
-            {"🦆", "小鸭", "嘎嘎"},
+            {"🦆", "小鸭", "嘎嘎"},   // 换回系统 emoji 绿头鸭（用户更喜欢绿色脖子的鸭子；@duck 手绘版保留但不再使用）
             {"🐄", "奶牛", "产奶"},
             {"🐑", "小羊", "咩咩"},
             {"🐖", "小猪", "哼哼"},
@@ -138,7 +153,7 @@ public class GameView extends View {
             {"🐿️", "松鼠", "吱吱"},
             {"🦔", "刺猬", "咔咔"},
             {"🦊", "狐狸", "呜呜"},
-            {"🦒", "长颈鹿", "嗯嗯"},
+            {"🦒", "长颈鹿", "嗯嗯"},  // 手绘改系统 emoji
             {"🦓", "斑马", "黑白条纹"},
             {"🐌", "蜗牛", "爬呀爬"},
             {"🐜", "蚂蚁", "爬呀爬"},
@@ -203,6 +218,48 @@ public class GameView extends View {
         }
     }
 
+    // ---- 喂小动物：食物类型（全 Canvas 现画，不用图片）----
+    private static final int FOOD_BONE = 0;      // 骨头 → 小狗
+    private static final int FOOD_FISH = 1;      // 小鱼 → 小猫
+    private static final int FOOD_CARROT = 2;    // 胡萝卜 → 兔子
+    private static final int FOOD_BAMBOO = 3;    // 竹子 → 熊猫
+    private static final int FOOD_GRAIN = 4;     // 谷子 → 小鸡
+    private static final int FOOD_BANANA = 5;    // 香蕉 → 猴子
+    private static final int FOOD_GRASS = 6;     // 青草 → 小羊
+    private static final int FOOD_CORN = 7;      // 玉米粒 → 鸽子
+    private static final int FOOD_MOSQUITO = 8;  // 蚊子 → 青蛙
+    private static final int FOOD_FROG = 9;      // 青蛙 → 蛇
+    private static final int FOOD_SNAKE = 10;    // 蛇 → 猫头鹰
+    private static final int FOOD_ACORN = 11;    // 松果 → 松鼠
+    private static final int FOOD_HONEY = 12;    // 蜂蜜 → 熊
+    private static final int FOOD_SHEEP = 13;    // 羊 → 狮子
+    private static final int FOOD_BUG = 14;      // 虫子 → 小鸟
+    private static final int FOOD_FLOWER = 15;   // 花 → 蝴蝶
+    private static final int FOOD_MUSHROOM = 16; // （已弃用）蘑菇 → 刺猬，逻辑性不强已移除
+    private static final int FOOD_GRAPE = 17;    // （已弃用）葡萄 → 狐狸，逻辑性不强已移除
+    private static final int FOOD_APPLE = 18;    // （已弃用）苹果 → 马，逻辑性不强已移除
+    private static final int FOOD_BRANCH = 19;   // 带叶嫩枝 → 长颈鹿
+    private static final int FOOD_LEAF = 20;     // 树叶 → 毛毛虫
+    private static final int FOOD_CABBAGE = 21;  // 白菜 → 蜗牛
+    private static final int FOOD_WORM = 22;     // 蚯蚓 → 小鱼
+
+    /** 20 组生活常识强对应的「动物 → 爱吃的食物」，品种多、宝宝不易玩腻。
+     *  含一条食物链：蚊子→青蛙→蛇→猫头鹰。
+     *  每对食物互不相同，避免两只动物抢同一食物。一轮最多出 9 只，数组够用。
+     *  已移除「马→苹果」「狐狸→葡萄」「刺猬→蘑菇」（逻辑性不强，宝宝不好理解）。 */
+    private static final int[] FEED_ANIMALS = {
+            0, 1, 12, 13, 2, 11, 5, 28, 7, 18, 39,
+            30, 23, 9, 15, 17, 33, 26, 35, 14
+    };
+    //   狗 猫 兔 熊 鸡 猴 羊 鸽 蛙 蛇 猫头鹰 松鼠 熊 狮 鸟 蝶 长颈鹿 虫 蜗牛 鱼
+    private static final int[] FEED_FOODS = {
+            FOOD_BONE, FOOD_FISH, FOOD_CARROT, FOOD_BAMBOO,
+            FOOD_GRAIN, FOOD_BANANA, FOOD_GRASS, FOOD_CORN, FOOD_MOSQUITO,
+            FOOD_FROG, FOOD_SNAKE,
+            FOOD_ACORN, FOOD_HONEY, FOOD_SHEEP, FOOD_BUG, FOOD_FLOWER,
+            FOOD_BRANCH, FOOD_LEAF, FOOD_CABBAGE, FOOD_WORM
+    };
+
     /**
      * 认一认一轮的难度曲线：每档出 2 题，选项数依次 2/3/4/6/9，一轮正好 10 题。
      * 第 1~2 题 2 选一，第 3~4 题 3 选一，第 5~6 题 4 选一，
@@ -260,6 +317,12 @@ public class GameView extends View {
 
     private static final int MAX_CARDS = 12;    // 认一认最多 9 个选项，翻翻牌最多 12 张
     private static final int HOME_CARDS = 8;
+    /** 主页卡片 → 游戏模式。认数字已并入数一数，故删掉该入口；
+     *  不再用卡片下标直接当 mode，避免删卡后索引错位。 */
+    private static final int[] HOME_MODE = {
+            M_ANIMAL, M_COLOR, M_COUNT, M_COMPARE,
+            M_PUZZLE, M_MEMORY, M_SORT, M_HIDE
+    };
 
     /**
      * 拼图用的图片：ANIMALS 的下标，只挑「单个 emoji、轮廓大、3 岁宝宝一眼认得」的。
@@ -314,14 +377,32 @@ public class GameView extends View {
     private String promptKey = "";
     private int streak = 0;
     private int totalRight = 0;
-    private int animalStep = 0;       // 本轮第几题（0~9），决定这一题出几个选项
+
+    // ---- 随机模式 ----
+    private boolean randomMode = false;      // true=随机混合模式，false=专注模式（单独进入板块）
+    private boolean focusChosen = false;     // 主页是否已选「专注」：决定要不要显示 8 张板块卡
+    private int randStep = 0;                // 随机模式本轮第几题（0~9），驱动难度递增
+    private static final int RAND_ROUND = 10;
+    private static final int[] RAND_MODES = {
+            M_ANIMAL, M_COLOR, M_COUNT, M_COMPARE,
+            M_PUZZLE, M_MEMORY, M_SORT, M_HIDE
+    };
+    // 随机模式难度曲线：每档 2 题，选项/数量 2/3/4/6/9，一轮 10 题
+    private static final int[] RAND_OPTS = {2, 3, 4, 6, 9};
+    private static final int RAND_PER_LEVEL = 2;
+    private final RectF randBtn = new RectF();     // 随机模式按钮
+    private final RectF focusBtn = new RectF();    // 专注模式按钮
+
+    private int animalStep = 0;       // 认一认本轮第几题（0~9），决定这一题出几个选项
+    private int countStep = 0;        // 数一数本轮第几题，用于「数数量/认数字」交替出题
+    private int feedStep = 0;         // 喂小动物本轮第几题（0~9），决定这一题出几只动物
     private boolean partyPending = false;
 
     private long lastFrame = 0L;
     private long nextRoundAt = 0L;
     private long partyUntil = 0L;
     private long roundStartAt = 0L;
-    private boolean reminded = false;   // 每道题只自动重播一次，之后安静等待点击
+    private boolean reminded = false;   // 已停用：题目不再自动重播，只在出题时念一遍
 
     private long downAt = 0L;
     private long lastSayAt = 0L;        // 上一次念题的时间，防止连点把同一句念个不停
@@ -340,7 +421,7 @@ public class GameView extends View {
     private final RectF pzBoard = new RectF();
     private final Rect pzSrc = new Rect();
     private final RectF pzDst = new RectF();
-    private final Paint pzPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pzPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint pzLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int pzN = 2;          // 每边几块：2 或 3
     private int pzPic = 0;        // 图片对应的 ANIMALS 下标
@@ -351,6 +432,17 @@ public class GameView extends View {
     private float pzCell = 0f;    // 格子在底板上的边长
     private float pzTrayS = 0f;   // 碎片在托盘里的大小
     private float pzTitleY = 0f;
+    // 滑块拼图：专注拼图每轮第 10 题，3x3 留一个空位，点相邻块挪一步。
+    private boolean pzSlide = false;
+    private final int[] slBoard = new int[9];   // 每格里的碎片下标，-1 = 空位
+    private int slBlank = 8;                    // 空位所在格
+    private int slMoves = 0;
+    // 拼图目标图用的底色：单个大图案 + 纯色底，目标一眼可见
+    private static final int[] SLIDE_BG = {
+            0xFFFFCDD2, 0xFFFFE0B2, 0xFFFFF9C4,
+            0xFFC8E6C9, 0xFFB2EBF2, 0xFFD1C4E9,
+            0xFFF8BBD0, 0xFFD7CCC8, 0xFFC5CAE9
+    };
 
     // ---- 翻翻牌状态 ----
     private int[] memIds = new int[MAX_CARDS];       // 每张牌底下的动物下标
@@ -358,25 +450,49 @@ public class GameView extends View {
     private boolean[] memMatched = new boolean[MAX_CARDS];
     private float[] memPop = new float[MAX_CARDS];
     private int memCount = 6;                         // 6 / 8 / 12 张
-    private int memFirst = -1;                        // 已经翻开、等配对的第一张
     private int memMatches = 0;
-    private boolean memBusy = false;                  // 两张不一样，等翻回去
-    private long memBackAt = 0L;
+    // 盖回计时：0 = 没翻 / 已配对 / 正翻开等待配对（一直亮着）；>0 = 到点就盖回的截止时刻。
+    // 翻开第一张后保持翻开等第二张，绝不马上盖回；不匹配的才倒计时盖回，且盖回不挡新点击。
+    private long[] memOpenAt = new long[MAX_CARDS];
+    // 配对成功后的消失计时：先让第二张完整亮出来，到点再把两张一起从桌面抹掉。
+    private long[] memGoneAt = new long[MAX_CARDS];
+    // 配对展示期的短锁：这两张亮着等消失时，不让第三张误配进来。
+    private long memBusyUntil = 0L;
 
-    // ---- 分一分状态 ----
-    private int[] sortBins = new int[3];              // 三个筐对应的 ANIMAL_GROUPS 下标
-    private int sortBinCount = 2;                     // 2 或 3 个筐
-    private int[] sortItems = new int[9];             // 待分类的动物下标
-    private int sortTotal = 0;
-    private int sortIdx = 0;                          // 当前这是第几张
-    private int sortAnimal = -1;                      // 手上这张是什么
-    private float sortX = 0f, sortY = 0f;             // 手上的卡片中心
-    private final RectF[] sortBinRects = new RectF[3];
-    private final RectF sortCard = new RectF();
+    // ---- 喂小动物状态 ----
+    /** 难度曲线最高一档 9 只，所有数组按 9 分配。 */
+    private static final int FEED_MAX = 9;
+    private int feedAnimalN = 2;                              // 本轮几只动物（2/3/4/6/9）
+    private int[] feedAnimals = new int[FEED_MAX];            // 上排动物的 ANIMALS 下标
+    private int[] feedWant = new int[FEED_MAX];               // 每只动物想吃的 FOOD_*
+    private boolean[] feedFull = new boolean[FEED_MAX];       // 已喂饱
+    private float[] feedChew = new float[FEED_MAX];           // 咀嚼动画 0..1
+    private final RectF[] feedAnimalRects = new RectF[FEED_MAX];
+
+    private int feedFoodN = 0;                        // 下盘食物数 = 动物数，一一对应
+    private final RectF feedTrayRect = new RectF();   // 食物托盘背景：厚度 = 食物高度 × 1.5
+    private int[] feedFoods = new int[FEED_MAX];             // 每个食物的 FOOD_*
+    private final RectF[] feedFoodRects = new RectF[FEED_MAX];
+    private boolean[] feedEaten = new boolean[FEED_MAX];     // 已被吃掉的食物（不再显示、不可再拖）
+    private float[] feedFoodHomeX = new float[FEED_MAX];     // 每个食物在托盘里的原始中心（喂错弹回用）
+    private float[] feedFoodHomeY = new float[FEED_MAX];
+    private int feedDrag = -1;                        // 正在拖的食物下标
+    private int feedPointerId = -1;
+    private float feedOffX = 0f, feedOffY = 0f;
+    private int feedFullCount = 0;                    // 已喂饱几只
+    private long feedDoneAt = 0L;                     // 全部喂饱时刻，用于收尾
+
+    // 旧分一分字段（保留名字以免触碰其他分支，喂小动物不再使用）
     private int sortPointerId = -1;
-    private boolean sortHeld = false;
-    private float sortOffX = 0f, sortOffY = 0f;
-    private float sortPop = 0f;
+
+    // ---- 捉迷藏状态 ----
+    private int hideStep = 0;                          // 本轮第几题（0~9）
+    private int hideTarget = 0;                        // 藏在灌木后的动物（ANIMALS 下标）
+    private int hideLevel = 0;                         // 难度：0 露大半身 1 露耳朵/头顶 2 只露一点
+    private float hidePop = 0f;                        // 找到后动物蹦出的弹跳 1->0
+    private boolean hideFound = false;
+    private long hideFoundAt = 0L;                     // 找到目标时刻，用于收尾进下一轮
+    private final RectF hideRect = new RectF();        // 灌木丛（动物位置）
 
     /** 从 assets 加载图片（缓存），加载失败返回 null。 */
     private Bitmap img(String name) {
@@ -386,11 +502,69 @@ public class GameView extends View {
             InputStream is = getContext().getAssets().open(name + ".png");
             b = BitmapFactory.decodeStream(is);
             is.close();
-            if (b != null) imgCache.put(name, b);
+            if (b != null) {
+                // 只对 emoji 图（e + 十六进制码点）标准化，face/shape/color 等保持原样
+                if (name.length() > 1 && name.charAt(0) == 'e'
+                        && isHex(name.substring(1))) {
+                    b = normalizeEmoji(b);
+                }
+                imgCache.put(name, b);
+            }
         } catch (Throwable t) {
             b = null;
         }
         return b;
+    }
+
+    /** name 去掉首字母后是否只含十六进制字符和下划线（emoji 码点文件名）。 */
+    private boolean isHex(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+                    || (c >= 'A' && c <= 'F') || c == '_';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 把 emoji 位图标准化：裁到实际内容框，按最长边统一缩放到固定画布的 86%，居中放回正方形。
+     * 矢量渲染的图内容占比不一（有的 94%、有的 45%），不处理会导致有的动物画得溢出卡片、
+     * 有的又偏小。标准化后所有图显示大小一致。
+     */
+    private Bitmap normalizeEmoji(Bitmap src) {
+        int bbLeft, bbTop, bbRight, bbBottom;
+        int W = src.getWidth(), H = src.getHeight();
+        int[] px = new int[W * H];
+        src.getPixels(px, 0, W, 0, 0, W, H);
+        bbLeft = W; bbTop = H; bbRight = -1; bbBottom = -1;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                if ((px[y * W + x] >>> 24) > 8) {
+                    if (x < bbLeft) bbLeft = x;
+                    if (x > bbRight) bbRight = x;
+                    if (y < bbTop) bbTop = y;
+                    if (y > bbBottom) bbBottom = y;
+                }
+            }
+        }
+        if (bbRight < bbLeft) return src;   // 全透明，原样返回
+        int cw = bbRight - bbLeft + 1;
+        int ch = bbBottom - bbTop + 1;
+        Bitmap crop = Bitmap.createBitmap(src, bbLeft, bbTop, cw, ch);
+        final float FRAC = 0.86f;           // 内容最长边占画布比例
+        final int OUT = 512;
+        float sc = (OUT * FRAC) / Math.max(cw, ch);
+        int dw = Math.max(1, Math.round(cw * sc));
+        int dh = Math.max(1, Math.round(ch * sc));
+        Bitmap out = Bitmap.createBitmap(OUT, OUT, Bitmap.Config.ARGB_8888);
+        Canvas oc = new Canvas(out);
+        Paint np = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        RectF dst = new RectF((OUT - dw) / 2f, (OUT - dh) / 2f,
+                (OUT - dw) / 2f + dw, (OUT - dh) / 2f + dh);
+        oc.drawBitmap(crop, null, dst, np);
+        if (crop != src) crop.recycle();
+        return out;
     }
 
     /** 在指定矩形居中画图片（保持比例）。 */
@@ -400,15 +574,20 @@ public class GameView extends View {
         float scale = Math.min(boxW / b.getWidth(), boxH / b.getHeight());
         float w = b.getWidth() * scale;
         float h = b.getHeight() * scale;
-        c.drawBitmap(b, cx - w / 2f, cy - h / 2f, null);
+        // 必须用带目标矩形的重载：两参数重载会按位图原始尺寸绘制，算出的 scale 不起作用
+        RectF dst = new RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f);
+        c.drawBitmap(b, null, dst, pBmp);
     }
 
+    // 位图绘制统一开双线性过滤，放大 emoji 时不出现颗粒/锯齿
+    private final Paint pBmp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pHint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pSceneLine = new Paint(Paint.ANTI_ALIAS_FLAG);  // 场景里的线条（STROKE）
     private final RectF pArcRect = new RectF();
 
     public GameView(Context ctx, Host host) {
@@ -417,8 +596,11 @@ public class GameView extends View {
         for (int i = 0; i < MAX_CARDS; i++) {
             cards[i] = new RectF();
         }
-        for (int i = 0; i < sortBinRects.length; i++) {
-            sortBinRects[i] = new RectF();
+        for (int i = 0; i < feedAnimalRects.length; i++) {
+            feedAnimalRects[i] = new RectF();
+        }
+        for (int i = 0; i < feedFoodRects.length; i++) {
+            feedFoodRects[i] = new RectF();
         }
         pText.setTypeface(Typeface.DEFAULT_BOLD);
         pText.setTextAlign(Paint.Align.CENTER);
@@ -443,6 +625,7 @@ public class GameView extends View {
 
     private void goHome() {
         screen = HOME;
+        focusChosen = false;   // 回主页先展示模式选择（随机/专注），选专注再显示板块卡
         opts.clear();
         parts.clear();
         correctIdx = -1;
@@ -451,13 +634,70 @@ public class GameView extends View {
         showShape = 0;
         pzDrag = null;
         pzPieces.clear();
+        pzSlide = false;
         invalidate();
     }
+
+    /** 启动随机混合模式：从全部板块随机抽题，一轮 10 题，难度递增。 */
+    private void startRandom() {
+        randomMode = true;
+        randStep = 0;
+        streak = 0;
+        totalRight = 0;
+        animalStep = 0;
+        feedStep = 0;
+        hideStep = 0;
+        countStep = 0;
+        parts.clear();
+        lastTgt = -1;
+        lastSayAt = 0L;
+        // 先随机挑一个板块，再走它的出题逻辑
+        nextRandomRound();
+    }
+
+    /** 随机模式：按 randStep 选板块并设好难度参数，然后走该板块的出题。 */
+    private void nextRandomRound() {
+        if (randStep >= RAND_ROUND) {
+            // 满 10 题：庆祝后回主页
+            screen = PARTY;
+            burst(getWidth() / 2f, getHeight() * 0.40f);
+            int ms = host.say("party");
+            partyUntil = System.currentTimeMillis() + Math.max(3200L, ms + 900L);
+            invalidate();
+            return;
+        }
+        // 难度档：randStep 0~9 → 0~4，每档 2 题
+        int level = Math.min(RAND_OPTS.length - 1, randStep / RAND_PER_LEVEL);
+        int optsN = RAND_OPTS[level];
+
+        // 随机选板块（尽量不和上一题相同）
+        int pick = RAND_MODES[rnd.nextInt(RAND_MODES.length)];
+        if (pick == lastRandMode && RAND_MODES.length > 1) {
+            pick = RAND_MODES[rnd.nextInt(RAND_MODES.length)];
+        }
+        lastRandMode = pick;
+        mode = pick;
+
+        // 把难度参数按当前档位设置好，各板块原本的出题逻辑会读取这些参数
+        animalStep = level * RAND_PER_LEVEL;   // 认一认：选项数 & 题型轮换
+        feedStep = level * RAND_PER_LEVEL;     // 喂小动物：动物数
+        hideStep = level * RAND_PER_LEVEL;     // 捉迷藏：遮挡程度
+        countStep = randStep;                  // 数一数：数数量/认数字交替
+        streak = level * RAND_PER_LEVEL;       // 拼图/翻翻牌/其他：难度档（2/6/12 等）
+        randN = optsN;                         // 选择题选项数
+
+        nextRound();
+    }
+    private int lastRandMode = -1;
+    private int randN = 2;                     // 随机模式当前题的选项数
 
     private void startMode(int m) {
         mode = m;
         streak = 0;
-        animalStep = 0;      // 每次进来都从「2 选一」重新走一遍曲线
+        animalStep = 0;      // 认一认每次进来都从「2 选一」重新走一遍曲线
+        feedStep = 0;        // 喂小动物同样从「2 只」重新走一遍曲线
+        hideStep = 0;        // 捉迷藏从「露大半身」重新走难度曲线
+        countStep = 0;       // 数一数从「数数量」题开始，和认数字交替
         totalRight = 0;
         parts.clear();
         lastTgt = -1;
@@ -495,6 +735,10 @@ public class GameView extends View {
             startSort();
             return;
         }
+        if (mode == M_HIDE) {
+            startHide();
+            return;
+        }
         screen = PLAY;
         opts.clear();
         correctIdx = -1;
@@ -503,7 +747,10 @@ public class GameView extends View {
         reminded = false;
         showShape = 0;
 
-        int n = streak < 2 ? 2 : 3;   // 其他玩法：连对两个后从二选一升到三选一
+        // 选项数：随机模式按题号递增；数一数只支持 2/3 选项，clamp 到 3。
+        // 认一认不用 n，它按 animalStep 走自己的 2/3/4/6/9 曲线。
+        int n = randomMode ? (mode == M_COUNT ? Math.min(randN, 3) : randN)
+                           : (streak < 2 ? 2 : 3);
 
         repeatBtn.set(0f, 0f, 0f, 0f);
         if (mode == M_ANIMAL) {
@@ -546,9 +793,9 @@ public class GameView extends View {
                 prompt = "找一找，" + SHAPE_NAMES[tgt] + "在哪里？";
                 promptKey = "g" + tgt + "q";
             } else if (qtype == QT_FACE) {
-                int tgt = rnd.nextInt(FACE_NAMES.length);
+                int tgt = FACE_IDX[rnd.nextInt(FACE_IDX.length)];
                 curTgt = 2000 + tgt;
-                List<Integer> idx = pickWithTarget(FACE_NAMES.length, tgt, cnt);
+                List<Integer> idx = pickWithTarget(FACE_IDX, tgt, cnt);
                 for (int k : idx) {
                     Opt o = new Opt();
                     o.kind = 6;
@@ -560,9 +807,9 @@ public class GameView extends View {
                 prompt = "找一找，哪个小朋友" + FACE_NAMES[tgt] + "？";
                 promptKey = "f" + tgt + "q";
             } else {
-                // 听叫声猜动物：屏幕不写字，语音念「听一听，是谁在叫？汪汪」；
+                // 听叫声猜动物：屏幕不写字，语音先提示再播放真实动物叫声；
                 // 选项仍是动物图，干扰项照旧从同类里挑
-                int tgt = rnd.nextInt(SOUND_IDX.length);
+                int tgt = SOUND_TGT_IDX[rnd.nextInt(SOUND_TGT_IDX.length)];
                 int animal = SOUND_IDX[tgt];
                 curTgt = 3000 + tgt;
                 List<Integer> idx = animalOptions(animal, cnt);
@@ -598,54 +845,76 @@ public class GameView extends View {
             prompt = "找一找，" + COLOR_NAMES[tgt] + "在哪里？";
             promptKey = "c" + tgt + "q";
         } else if (mode == M_COUNT) {
-            // 数一数：苹果/鸡蛋/面包/棒棒糖/三角形 五种物体混合出现
-            // 二选一（刚入门）数量 1~10；三选一难度高，数量限制在 1~5。
-            int maxCount = (n == 2) ? 10 : 5;
-            int tgt = 1 + rnd.nextInt(maxCount);
-            int tgtItem = rnd.nextInt(COUNT_ITEM_N);
-            if (n < 3) {
-                int guard = 0;
-                while (tgt * COUNT_ITEM_N + tgtItem == lastTgt && guard++ < 30) {
-                    tgt = 1 + rnd.nextInt(maxCount);
-                    tgtItem = rnd.nextInt(COUNT_ITEM_N);
+            // 数一数：用户要求把「认数字」并进来，两种题型交替出：
+            //   偶数题 = 数数量（苹果/鸡蛋/…），奇数题 = 认数字 1~10。
+            boolean digitQuestion = (countStep % 2 == 1);
+            if (digitQuestion) {
+                // 认数字 1~10：从 10 个数字里抽 n 个，其中一个是答案
+                List<Integer> nums = pickDistinct(10, n);
+                int tgt = pickTarget(nums, 10);
+                curTgt = tgt;
+                for (int k : nums) {
+                    Opt o = new Opt();
+                    o.kind = 3;              // 画大数字
+                    o.count = k + 1;         // k 是 0 基，数字从 1 开始
+                    o.name = String.valueOf(k + 1);
+                    opts.add(o);
+                    if (k == tgt) correctIdx = opts.size() - 1;
                 }
-            }
-            curTgt = tgt * COUNT_ITEM_N + tgtItem;
-
-            // 用 (数量*5+物体) 作为唯一键生成各不相同的选项
-            // 干扰项按教学目的设计：
-            //   A = 数量对、物体错（从其余物体里随机选，练认物体）
-            //   B = 物体对、数量错（练数数，数量同样不超过 maxCount）
-            // 三选一时两个干扰项都用，孩子必须同时判断物体和数量
-            int otherCount = tgt + (rnd.nextBoolean() ? 1 : -1);
-            if (otherCount < 1) otherCount = 2;
-            if (otherCount > maxCount) otherCount = maxCount - 1;
-            int otherItem = rnd.nextInt(COUNT_ITEM_N - 1);
-            if (otherItem >= tgtItem) otherItem++;       // 其余 4 种里随机一个
-            int wrongItem = tgt * COUNT_ITEM_N + otherItem;       // A
-            int wrongCount = otherCount * COUNT_ITEM_N + tgtItem; // B
-            List<Integer> pairs = new ArrayList<Integer>();
-            pairs.add(tgt * COUNT_ITEM_N + tgtItem);              // 正确答案
-            if (n == 2) {
-                pairs.add(wrongItem);                    // 二选一：认物体
+                prompt = "找一找，哪个是数字" + (tgt + 1) + "？";
+                promptKey = "d" + (tgt + 1) + "q";
             } else {
-                pairs.add(wrongItem);
-                pairs.add(wrongCount);                   // 三选一：再加一个练数数的
+                // 数数量：苹果/鸡蛋/面包/棒棒糖/三角形 五种物体混合出现
+                // 二选一（刚入门）数量 1~10；三选一难度高，数量限制在 1~5。
+                int maxCount = (n == 2) ? 10 : 5;
+                int tgt = 1 + rnd.nextInt(maxCount);
+                int tgtItem = rnd.nextInt(COUNT_ITEM_N);
+                if (n < 3) {
+                    int guard = 0;
+                    while (tgt * COUNT_ITEM_N + tgtItem == lastTgt && guard++ < 30) {
+                        tgt = 1 + rnd.nextInt(maxCount);
+                        tgtItem = rnd.nextInt(COUNT_ITEM_N);
+                    }
+                }
+                curTgt = tgt * COUNT_ITEM_N + tgtItem;
+
+                // 用 (数量*5+物体) 作为唯一键生成各不相同的选项
+                // 干扰项按教学目的设计：
+                //   A = 数量对、物体错（从其余物体里随机选，练认物体）
+                //   B = 物体对、数量错（练数数，数量同样不超过 maxCount）
+                // 三选一时两个干扰项都用，孩子必须同时判断物体和数量
+                int otherCount = tgt + (rnd.nextBoolean() ? 1 : -1);
+                if (otherCount < 1) otherCount = 2;
+                if (otherCount > maxCount) otherCount = maxCount - 1;
+                int otherItem = rnd.nextInt(COUNT_ITEM_N - 1);
+                if (otherItem >= tgtItem) otherItem++;       // 其余 4 种里随机一个
+                int wrongItem = tgt * COUNT_ITEM_N + otherItem;       // A
+                int wrongCount = otherCount * COUNT_ITEM_N + tgtItem; // B
+                List<Integer> pairs = new ArrayList<Integer>();
+                pairs.add(tgt * COUNT_ITEM_N + tgtItem);              // 正确答案
+                if (n == 2) {
+                    pairs.add(wrongItem);                    // 二选一：认物体
+                } else {
+                    pairs.add(wrongItem);
+                    pairs.add(wrongCount);                   // 三选一：再加一个练数数的
+                }
+                Collections.shuffle(pairs, rnd);
+                for (Integer pv : pairs) {
+                    Opt o = new Opt();
+                    o.kind = 2;
+                    o.count = pv / COUNT_ITEM_N;
+                    o.item = pv % COUNT_ITEM_N;
+                    o.name = o.count + COUNT_UNITS[o.item] + COUNT_NAMES[o.item];
+                    opts.add(o);
+                    if (o.count == tgt && o.item == tgtItem) correctIdx = opts.size() - 1;
+                }
+                prompt = "找一找，哪边有" + tgt + COUNT_UNITS[tgtItem] + COUNT_NAMES[tgtItem] + "？";
+                promptKey = COUNT_KEYS[tgtItem] + tgt + "q";
             }
-            Collections.shuffle(pairs, rnd);
-            for (Integer pv : pairs) {
-                Opt o = new Opt();
-                o.kind = 2;
-                o.count = pv / COUNT_ITEM_N;
-                o.item = pv % COUNT_ITEM_N;
-                o.name = o.count + COUNT_UNITS[o.item] + COUNT_NAMES[o.item];
-                opts.add(o);
-                if (o.count == tgt && o.item == tgtItem) correctIdx = opts.size() - 1;
-            }
-            prompt = "找一找，哪边有" + tgt + COUNT_UNITS[tgtItem] + COUNT_NAMES[tgtItem] + "？";
-            promptKey = COUNT_KEYS[tgtItem] + tgt + "q";
+            countStep++;
         } else if (mode == M_DIGIT) {
             // 认数字 1~10：从 10 个数字里抽 n 个，其中一个是答案
+            // （主页入口已删除，此分支保留兼容，正常不会再触发）
             List<Integer> nums = pickDistinct(10, n);
             int tgt = pickTarget(nums, 10);
             curTgt = tgt;
@@ -712,6 +981,23 @@ public class GameView extends View {
         return chosen;
     }
 
+    /** 从指定下标池里凑 n 个不同选项，保证 tgt 在里面（用于排除有歧义的表情）。 */
+    private List<Integer> pickWithTarget(int[] pool, int tgt, int n) {
+        List<Integer> chosen = new ArrayList<Integer>();
+        chosen.add(tgt);
+        List<Integer> rest = new ArrayList<Integer>();
+        for (int k : pool) {
+            if (k != tgt) rest.add(k);
+        }
+        Collections.shuffle(rest, rnd);
+        for (int k : rest) {
+            if (chosen.size() >= n) break;
+            chosen.add(k);
+        }
+        Collections.shuffle(chosen, rnd);
+        return chosen;
+    }
+
     /**
      * 认一认：以 tgt 为答案，凑够 n 个选项。
      * 干扰项先在同一组里挑（小狗配小猫、苹果配香蕉），组里不够再跨组补齐，最后打乱位置。
@@ -762,6 +1048,20 @@ public class GameView extends View {
         // 拖拽的手指先抬起、别的手指还按着时，系统发的是 POINTER_UP 而不是 UP，
         // 以前这里不处理，pzUp() 永远不触发，碎片就停在目标格上却不吸附。
         if (mode == M_PUZZLE && screen == PLAY) {
+            if (pzSlide) {
+                // 滑块拼图：不拖碎片，点空位上下左右的块挪一步。
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downAt = System.currentTimeMillis();
+                    if (homeBtn.contains(x, y)) {
+                        goHome();
+                        return true;
+                    }
+                    if (nextRoundAt == 0L) slTap(x, y);
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    downAt = 0L;
+                }
+                return true;
+            }
             int ai = e.getActionIndex();
             if (action == MotionEvent.ACTION_DOWN) {
                 downAt = System.currentTimeMillis();
@@ -819,7 +1119,7 @@ public class GameView extends View {
                 goHome();
                 return true;
             }
-            if (nextRoundAt > 0L) return true;
+            // 庆祝期所有牌都已配对，memTap 自己会忽略；不再在这里拦住宝宝的手指。
             for (int i = memCount - 1; i >= 0; i--) {
                 if (cards[i].contains(x, y)) {
                     memTap(i);
@@ -870,6 +1170,21 @@ public class GameView extends View {
             return true;
         }
 
+        if (mode == M_HIDE && screen == PLAY) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                downAt = 0L;
+                return true;
+            }
+            if (action != MotionEvent.ACTION_DOWN) return true;
+            downAt = System.currentTimeMillis();
+            if (homeBtn.contains(x, y)) {
+                goHome();
+                return true;
+            }
+            if (nextRoundAt > 0L || hideFoundAt > 0L) return true;
+            // 捉迷藏选项用通用 cards 处理，落到下面的统一点击逻辑
+        }
+
         if (action == MotionEvent.ACTION_UP) {
             downAt = 0L;
             return true;
@@ -880,9 +1195,26 @@ public class GameView extends View {
         downAt = System.currentTimeMillis();
 
         if (screen == HOME) {
+            if (!focusChosen) {
+                // 模式选择界面：点随机/专注
+                if (randBtn.contains(x, y)) {
+                    startRandom();
+                } else if (focusBtn.contains(x, y)) {
+                    focusChosen = true;
+                    invalidate();
+                }
+                return true;
+            }
+            // 专注模式：点「返回选模式」或某张板块卡
+            if (focusBtn.contains(x, y)) {
+                focusChosen = false;
+                invalidate();
+                return true;
+            }
             for (int i = 0; i < HOME_CARDS; i++) {
                 if (cards[i] != null && cards[i].contains(x, y)) {
-                    startMode(i);
+                    randomMode = false;   // 专注模式从板块进入
+                    startMode(HOME_MODE[i]);
                     return true;
                 }
             }
@@ -890,8 +1222,14 @@ public class GameView extends View {
         }
 
         if (screen == PARTY) {
-            screen = PLAY;
-            nextRound();
+            if (randomMode) {
+                // 随机模式满 10 题庆祝时点屏幕 = 再玩一轮（randStep 必须归零，
+                // 否则 randStep 停在 10，之后每答对一题都会又弹庆祝界面）。
+                startRandom();
+            } else {
+                screen = PLAY;
+                nextRound();
+            }
             return true;
         }
 
@@ -940,19 +1278,32 @@ public class GameView extends View {
             } else if (mode == M_COLOR) {
                 key = "c" + o.key + "c";       // 答对了！香蕉是黄色的
                 showShape = -(o.key + 1);      // 负数=颜色展示，绝对值=颜色下标+1
-            } else if (mode == M_DIGIT) {
-                key = "d" + o.count + "c";     // 答对了！3像耳朵听声音
-                showShape = o.count;           // 播报期间展示「3像耳朵」的比喻图
             } else if (mode == M_COMPARE) {
                 key = "p" + o.key + "c";       // 答对了！这个大，那个小
+            } else if (mode == M_HIDE) {
+                key = "a" + o.key + "c";       // 答对了！是XX（捕捉到躲着的动物）
+                hideFound = true;
+                hidePop = 1f;
+                hideFoundAt = System.currentTimeMillis();
+                burst(hideRect.centerX(), hideRect.top + hideRect.height() * 0.32f);
+            } else if (mode == M_DIGIT || (mode == M_COUNT && o.kind == 3)) {
+                // 认数字题（含并入数一数后的认数字交替题）
+                key = "d" + o.count + "c";     // 答对了！3像耳朵听声音
+                showShape = o.count;           // 播报期间展示「3像耳朵」的比喻图
             } else {
                 // 数一数的答对语音是 {前缀}{数量}dc（gen_voice.py 生成），
                 // 以前这里少写了 d，面包/棒棒糖/三角形三种根本没有 {数量}c，一直静音跳题。
                 key = COUNT_KEYS[o.item] + o.count + "dc";   // 答对了！N个苹果/鸡蛋/面包…
             }
-            // 等这段「答对了！…」真正播完再出下一题，留 400ms 缓冲
+            // 等整段「答对了！…描述」播完再进下一题——描述句（叫声、安全提示、
+            // 数字比喻）对认知很重要，不能掐。之前的停顿不是语音太长，而是
+            // edge-tts 在每条语音尾部补了约 900ms 静音，加上这里又多等 400ms：
+            // 答对语音已批量裁掉尾部静音，所以现在按真实时长 + 120ms 缓冲即可，
+            // 语音一说完立刻进下一题，不再干等。
             int ms = host.say(key);
-            nextRoundAt = System.currentTimeMillis() + Math.max(2400L, ms + 400L);
+            if (mode != M_HIDE) {
+                nextRoundAt = System.currentTimeMillis() + ms + 120L;
+            }
             if (streak >= 10) {
                 streak = 0;
                 partyPending = true;
@@ -990,6 +1341,8 @@ public class GameView extends View {
         drawParts(c);
 
         boolean hot = !parts.isEmpty() || screen == PARTY || nextRoundAt > 0L;
+        if (mode == M_HIDE && screen == PLAY && hideFoundAt > 0L) hot = true;
+        if (hidePop > 0f) hot = true;
         for (int i = 0; i < opts.size(); i++) {
             Opt o = opts.get(i);
             if (o.pop > 0f || o.shake > 0f) {
@@ -1042,22 +1395,88 @@ public class GameView extends View {
             for (int i = 0; i < memCount; i++) {
                 if (memPop[i] > 0f) memPop[i] = Math.max(0f, memPop[i] - dt / 280f);
             }
-            if (memBusy && t >= memBackAt) {
-                memBusy = false;
-                for (int i = 0; i < memCount; i++) {
-                    if (memFlipped[i] && !memMatched[i]) memFlipped[i] = false;
+            // 配对成功的两张先亮够时间，让宝宝看清第二张是什么，再一起消失。
+            for (int i = 0; i < memCount; i++) {
+                if (memGoneAt[i] > 0L && t >= memGoneAt[i]) {
+                    memGoneAt[i] = 0L;
+                    memFlipped[i] = false;
+                    memMatched[i] = true;
+                    invalidate();
                 }
-                invalidate();
+            }
+            // 不匹配的牌到点各自盖回——纯后台动作。期间宝宝新点的牌早已在
+            // memTap 里立刻翻开并参与比对，不会被这段盖回挡住或排队。
+            for (int i = 0; i < memCount; i++) {
+                if (memOpenAt[i] > 0L && t >= memOpenAt[i] && !memMatched[i]) {
+                    memFlipped[i] = false;
+                    memOpenAt[i] = 0L;
+                    invalidate();
+                }
             }
         }
 
-        if (mode == M_SORT && screen == PLAY && sortPop > 0f) {
-            sortPop = Math.max(0f, sortPop - dt / 280f);
+        if (mode == M_SORT && screen == PLAY) {
+            // 咀嚼 + 肚子鼓起动画随时间回落
+            boolean anim = false;
+            for (int i = 0; i < feedAnimalN; i++) {
+                if (feedChew[i] > 0f) {
+                    feedChew[i] = Math.max(0f, feedChew[i] - dt / 900f);
+                    anim = true;
+                }
+            }
+            // 全部喂饱后只短暂停一下让彩花看得见，马上进下一轮。
+            // 不再等表扬语音播完——宝宝不需要干等（语音会被下一轮的提示语自然接替）。
+            if (feedDoneAt > 0L && t - feedDoneAt >= 600L) {
+                feedDoneAt = 0L;
+                totalRight++;
+                if (randomMode) {
+                    // 随机模式：本题完成，交给统一随机流程换板块
+                    randStep++;
+                    nextRandomRound();
+                } else {
+                    feedStep = (feedStep + 1) % ANIMAL_ROUND;   // 走完 9/9 那题回到 2 只
+                    nextRoundAt = t + 60L;
+                    if (feedStep == 0) partyPending = true;     // 满 10 题庆祝一次
+                }
+            }
+            if (anim) invalidate();
+        }
+
+        if (mode == M_HIDE && screen == PLAY) {
+            boolean anim = false;
+            if (hidePop > 0f) {
+                hidePop = Math.max(0f, hidePop - dt / 900f);
+                anim = true;
+            }
+            // 找到后停约 1.5 秒看动物打招呼 + 听完表扬语音，再进下一题
+            int ms = 0;
+            if (hideFoundAt > 0L && t - hideFoundAt >= 1500L) {
+                hideFoundAt = 0L;
+                totalRight++;
+                if (randomMode) {
+                    // 随机模式：本题完成，交给统一随机流程换板块
+                    randStep++;
+                    nextRandomRound();
+                } else {
+                    hideStep = (hideStep + 1) % 10;
+                    if (hideStep == 0) {
+                        // 用户要求：捉迷藏满 10 题直接自动返回主页面
+                        goHome();
+                        return;
+                    }
+                    nextRoundAt = t + 60L;
+                }
+            }
+            if (anim) invalidate();
         }
 
         if (nextRoundAt > 0L && t >= nextRoundAt) {
             nextRoundAt = 0L;
-            if (partyPending) {
+            if (randomMode) {
+                // 随机模式：本题完成，题号+1，再随机抽下一板块（满 10 题进庆祝）
+                randStep++;
+                nextRandomRound();
+            } else if (partyPending) {
                 partyPending = false;
                 screen = PARTY;
                 burst(getWidth() / 2f, getHeight() * 0.40f);
@@ -1071,12 +1490,8 @@ public class GameView extends View {
             // 答对满一轮后自动回主页，让宝宝自己决定要不要继续、玩哪个游戏
             goHome();
         }
-        // 孩子走神时最多把题目再念一遍，之后不再重复打扰。
-        if (screen == PLAY && nextRoundAt == 0L && !reminded
-                && t - roundStartAt > 15000L) {
-            reminded = true;
-            host.say(promptKey);
-        }
+        // 题目只在出题时念一遍（用户要求）。此前这里会在走神 15 秒后自动重念，
+        // 做题过程中突然又响一遍很打扰，已移除；想再听由用户自己点「再听一遍」按钮。
     }
 
     private void drawHome(Canvas c) {
@@ -1088,14 +1503,35 @@ public class GameView extends View {
         pText.setTextSize(Math.min(w, h) * 0.085f);
         drawCenter(c, "宝宝乐园", w / 2f, h * 0.115f);
 
-        String[] icons = {"👀", "🎨", "🍎", "🔢", "⚖️", "🧩", "🃏", "🧺"};
-        String[] names = {"认一认", "认颜色", "数一数", "认数字",
-                "比一比", "拼图", "翻翻牌", "分一分"};
+        if (!focusChosen) {
+            // 模式选择：两个大按钮
+            float bw = w - pad * 2f;
+            float bh = h * 0.22f;
+            float gap = dp(20);
+            randBtn.set(pad, h * 0.26f, pad + bw, h * 0.26f + bh);
+            focusBtn.set(pad, randBtn.bottom + gap, pad + bw, randBtn.bottom + gap + bh);
 
-        float top = h * 0.145f;
+            drawModeButton(c, randBtn, "🎲", "随机模式", "10题混合挑战", 0xFFEF6C00);
+            drawModeButton(c, focusBtn, "🎯", "专注模式", "单独玩每个游戏", 0xFF1976D2);
+
+            pHint.setTextSize(Math.min(w, h) * 0.030f);
+            c.drawText("家长：选一种玩法 · 按返回键退出", w / 2f, h * 0.955f, pHint);
+            return;
+        }
+
+        // 专注模式：通用返回按钮（左上角圆形房子）+ 8 张板块卡
+        drawHomeButton(c, pad);             // 画出左上角房子按钮，并设置 homeBtn
+        focusBtn.set(homeBtn);              // 让返回点击区对齐房子按钮
+
+        String[] icons = {"👀", "🎨", "🍎", "⚖️", "🧩", "🃏", "🍚", "🙈"};
+        String[] names = {"认一认", "认颜色", "数一数", "比一比",
+                "拼图", "翻翻牌", "喂小动物", "捉迷藏"};
+
+        float top = h * 0.20f;
         float bottom = h * 0.92f;
         float gap = dp(12);
         float cw = (w - pad * 2 - gap) / 2f;
+        // 8 张卡片 = 4 行 × 2 列（认数字已并入数一数）
         float rowH = (bottom - top - gap * 3f) / 4f;
 
         for (int i = 0; i < HOME_CARDS; i++) {
@@ -1112,6 +1548,21 @@ public class GameView extends View {
                 w / 2f, h * 0.955f, pHint);
     }
 
+    /** 主页的模式选择大按钮。 */
+    private void drawModeButton(Canvas c, RectF r, String icon, String name,
+                                String sub, int color) {
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(color);
+        c.drawRoundRect(r, dp(24), dp(24), pFill);
+        pText.setColor(0xFFFFFFFF);
+        pText.setTextSize(Math.min(r.width(), r.height()) * 0.30f);
+        drawCenter(c, icon, r.centerX(), r.top + r.height() * 0.32f);
+        pText.setTextSize(Math.min(r.width(), r.height()) * 0.16f);
+        drawCenter(c, name, r.centerX(), r.top + r.height() * 0.62f);
+        pText.setTextSize(Math.min(r.width(), r.height()) * 0.085f);
+        drawCenter(c, sub, r.centerX(), r.top + r.height() * 0.82f);
+    }
+
     private void drawHomeCard(Canvas c, RectF card, String icon, String name, float unit) {
         drawCard(c, card, 0xFFFFFFFF);
         pText.setColor(0xFF000000);
@@ -1122,19 +1573,25 @@ public class GameView extends View {
         drawCenter(c, name, card.centerX(), card.bottom - card.height() * 0.15f);
     }
 
-    private void drawPlay(Canvas c, long t) {
-        int w = getWidth();
-        int h = getHeight();
-        float pad = dp(16);
-
-        // 左上角回主页
+    /** 左上角回主页按钮。抽成方法，供捉迷藏在铺满全屏的草地之后再画一次。 */
+    private void drawHomeButton(Canvas c, float pad) {
         float bs = dp(46);
         homeBtn.set(pad, pad, pad + bs, pad + bs);
+        pFill.setStyle(Paint.Style.FILL);
         pFill.setColor(0x33000000);
         c.drawCircle(homeBtn.centerX(), homeBtn.centerY(), bs / 2f, pFill);
         pText.setColor(0xFFFFFFFF);
         pText.setTextSize(bs * 0.46f);
         drawCenter(c, "\uD83C\uDFE0", homeBtn.centerX(), homeBtn.centerY());
+    }
+
+    private void drawPlay(Canvas c, long t) {
+        int w = getWidth();
+        int h = getHeight();
+        float pad = dp(16);
+
+        // 左上角回主页（捉迷藏的草地会铺满全屏盖住它，drawHide 里会再画一次）
+        if (mode != M_HIDE) drawHomeButton(c, pad);
 
         if (mode == M_PUZZLE) {
             drawPuzzle(c, t);
@@ -1148,6 +1605,15 @@ public class GameView extends View {
             drawSort(c);
             return;
         }
+        if (mode == M_HIDE) {
+            drawHide(c, t);
+            // 捉迷藏的提示文字画在草地之上
+            float ty2 = Math.max(homeBtn.bottom + dp(10), h * 0.095f);
+            pText.setColor(0xFF1B5E20);
+            pText.setTextSize(Math.min(w, h) * 0.060f);
+            drawCenter(c, prompt, w / 2f, ty2);
+            // 不 return：下面接着画下半屏的动物选项
+        }
 
         // 题目
         float ty = Math.max(homeBtn.bottom + dp(10), h * 0.145f);
@@ -1159,7 +1625,9 @@ public class GameView extends View {
             // 短句题面更长，按实际宽度等比缩小，别顶到屏幕边上
             pText.setTextSize(pText.getTextSize() * maxTw / tw);
         }
-        drawCenter(c, prompt, w / 2f, ty);
+        if (mode != M_HIDE) {
+            drawCenter(c, prompt, w / 2f, ty);
+        }
 
         // 听叫声题：题目右边一个「再听一遍」，孩子没听清可以自己点
         if (mode == M_ANIMAL && curQuestionType == QT_SOUND) {
@@ -1186,7 +1654,8 @@ public class GameView extends View {
         // 4 个选项排 2x2，5~6 个排 3 列，别出现「3 个一排 + 1 个孤零零」的排法
         int cols = n <= 3 ? n : (n == 4 ? 2 : 3);
         int rows = (n + cols - 1) / cols;
-        float top = ty + dp(20);
+        // 捉迷藏：选项只占下半屏，上半屏留给草地和灌木
+        float top = (mode == M_HIDE) ? h * 0.56f : (ty + dp(20));
         float bottom = h - dp(16);
         float gap = dp(14);
         float availW = w - pad * 2;
@@ -1240,19 +1709,10 @@ public class GameView extends View {
         } else if (o.kind == 0 && o.emoji.startsWith("@")) {
             drawCustomAnimal(c, o.emoji, cx, cy, Math.min(r.width(), r.height()) * 0.78f);
         } else if (o.kind == 0) {
-            pText.setColor(0xFF000000);
-            float size = Math.min(r.width(), r.height()) * 0.62f;
-            int cps = o.emoji.codePointCount(0, o.emoji.length());
-            if (cps > 1) {
-                size *= 0.72f;
-            }
-            pText.setTextSize(size);
-            float tw = pText.measureText(o.emoji);
-            float maxW = r.width() * 0.86f;
-            if (tw > maxW) {
-                pText.setTextSize(size * maxW / tw);
-            }
-            drawCenter(c, o.emoji, cx, cy);
+            // 动物选项统一走标准化 PNG：系统字体的 emoji 字形在部分设备墨迹偏右下，
+            // 与走 PNG 兜底的动物位置不一致。统一 PNG 后所有动物都居中、大小一致。
+            float size = Math.min(r.width(), r.height()) * 0.51f;
+            drawEmojiBox(c, o.emoji, cx, cy, size);
         } else if (o.kind == 1) {
             float rad = Math.min(r.width(), r.height()) * 0.33f;
             pFill.setStyle(Paint.Style.FILL);
@@ -1286,11 +1746,11 @@ public class GameView extends View {
                 float sx = cx - (inRow - 1) * stepX / 2f + col * stepX;
                 float sy = cy + (row - (rows - 1) / 2f) * cellH;
                 if (o.item == 4) {
-                    drawTriangleCheese(c, sx, sy, sz);
+                    drawTriangleCheese(c, sx, sy, sz);   // 三角形奶酪：系统无对应 emoji，保留手绘
                 } else if (o.item == 2) {
-                    drawBread(c, sx, sy, sz);
+                    drawBread(c, sx, sy, sz);            // 面包：保留手绘
                 } else if (o.item == 1) {
-                    drawEgg(c, sx, sy, sz);
+                    drawEgg(c, sx, sy, sz);              // 鸡蛋：保留手绘
                 } else {
                     drawCenter(c, emoji, sx, sy);
                 }
@@ -1316,7 +1776,13 @@ public class GameView extends View {
         } else if (o.kind == 5) {
             drawShape(c, cx, cy, Math.min(r.width(), r.height()), o.key);
         } else if (o.kind == 6) {
-            drawFace(c, cx, cy, Math.min(r.width(), r.height()), o.key);
+            float side = Math.min(r.width(), r.height()) * 0.84f;
+            // AI 生成的表情图，特征夸张，孩子一眼能认出；图片缺失时退回手绘版
+            if (img("face" + o.key) != null) {
+                drawImg(c, "face" + o.key, cx, cy, side, side);
+            } else {
+                drawFace(c, cx, cy, Math.min(r.width(), r.height()), o.key);
+            }
         }
     }
 
@@ -1612,6 +2078,10 @@ public class GameView extends View {
             drawIconFan(c, cx, cy, s);
         } else if ("@baker".equals(marker)) {
             drawIconBaker(c, cx, cy, s);
+        } else if ("@giraffe".equals(marker)) {
+            drawIconGiraffe(c, cx, cy, s);
+        } else if ("@duck".equals(marker)) {
+            drawIconDuck(c, cx, cy, s);
         } else if ("@excavator".equals(marker)) {
             drawIconExcavator(c, cx, cy, s);
         } else if ("@courier".equals(marker)) {
@@ -1666,6 +2136,226 @@ public class GameView extends View {
         c.drawLine(cx + s * 0.10f, cy + s * 0.02f, cx + s * 0.28f, cy - s * 0.02f, pFill);
         c.drawLine(cx + s * 0.10f, cy + s * 0.06f, cx + s * 0.28f, cy + s * 0.08f, pFill);
         pFill.setStyle(Paint.Style.FILL);
+    }
+
+    /** 长颈鹿：黄色长脖子 + 棕色斑块 + 犄角 + 小脸，手绘保证任何字体下都能认出。 */
+    /** 长颈鹿：侧身站姿，修长斜颈、头顶带毛球的角（ossicone）、叶形耳、
+     *  真实的长颈鹿网状斑纹、颈鬃、四条腿和带毛球的尾巴。整体尽量精美像真。 */
+    private void drawIconGiraffe(Canvas c, float cx, float cy, float s) {
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setAlpha(255);
+        pFill.setShader(null);
+
+        // ---- 尾巴（画在身体后面）：弯曲的尾杆 + 末端深色毛球 ----
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(s * 0.028f);
+        pFill.setStrokeCap(Paint.Cap.ROUND);
+        pFill.setColor(0xFFD99A2B);
+        Path tail = new Path();
+        tail.moveTo(cx - s * 0.24f, cy + s * 0.14f);
+        tail.quadTo(cx - s * 0.40f, cy + s * 0.20f, cx - s * 0.40f, cy + s * 0.38f);
+        c.drawPath(tail, pFill);
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(0xFF7A4A24);
+        c.drawOval(new RectF(cx - s * 0.45f, cy + s * 0.34f,
+                cx - s * 0.35f, cy + s * 0.46f), pFill);
+
+        // ---- 四条腿：两前两后，细长圆角，深色蹄 ----
+        float[][] legs = {
+                {-0.26f, 0.30f, 0.50f}, {-0.12f, 0.32f, 0.51f},
+                {0.04f, 0.30f, 0.50f}, {0.18f, 0.28f, 0.49f},
+        };
+        pFill.setColor(0xFFEBAE2E);
+        for (float[] lg : legs) {
+            float lx = cx + lg[0] * s;
+            c.drawRoundRect(new RectF(lx - s * 0.045f, cy + lg[1] * s,
+                    lx + s * 0.045f, cy + lg[2] * s), s * 0.03f, s * 0.03f, pFill);
+        }
+        pFill.setColor(0xFF6B3F1C);
+        for (float[] lg : legs) {
+            float lx = cx + lg[0] * s;
+            c.drawRoundRect(new RectF(lx - s * 0.05f, cy + (lg[2] - 0.03f) * s,
+                    lx + s * 0.05f, cy + (lg[2] + 0.01f) * s), s * 0.015f, s * 0.015f, pFill);
+        }
+
+        // ---- 身体：金黄椭圆，下缘一点橙色阴影 ----
+        pFill.setColor(0xFFE8A52C);
+        c.drawOval(new RectF(cx - s * 0.30f, cy + s * 0.02f,
+                cx + s * 0.26f, cy + s * 0.36f), pFill);
+        pFill.setColor(0xFFF5C344);
+        c.drawOval(new RectF(cx - s * 0.29f, cy + s * 0.01f,
+                cx + s * 0.25f, cy + s * 0.31f), pFill);
+
+        // ---- 长脖子：从肩部斜升到头，上窄下宽 ----
+        Path neck = new Path();
+        neck.moveTo(cx + s * 0.06f, cy + s * 0.18f);   // 后根
+        neck.lineTo(cx + s * 0.24f, cy - s * 0.36f);   // 后上
+        neck.lineTo(cx + s * 0.44f, cy - s * 0.30f);   // 前上
+        neck.lineTo(cx + s * 0.20f, cy + s * 0.20f);   // 前根
+        neck.close();
+        pFill.setColor(0xFFF5C344);
+        c.drawPath(neck, pFill);
+        // 颈部阴影（沿前缘一条深色带，增加立体感）
+        pFill.setColor(0xFFE8A52C);
+        Path neckShade = new Path();
+        neckShade.moveTo(cx + s * 0.16f, cy + s * 0.20f);
+        neckShade.lineTo(cx + s * 0.40f, cy - s * 0.30f);
+        neckShade.lineTo(cx + s * 0.44f, cy - s * 0.30f);
+        neckShade.lineTo(cx + s * 0.20f, cy + s * 0.20f);
+        neckShade.close();
+        c.drawPath(neckShade, pFill);
+
+        // ---- 颈鬃：沿脖子后缘一排短深棕毛 ----
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(s * 0.018f);
+        pFill.setStrokeCap(Paint.Cap.ROUND);
+        pFill.setColor(0xFF8A5326);
+        for (int i = 0; i < 6; i++) {
+            float t = i / 5f;
+            float bx = cx + s * (0.08f + 0.16f * t);
+            float by = cy + s * (0.16f - 0.52f * t);
+            c.drawLine(bx, by, bx - s * 0.05f, by - s * 0.015f, pFill);
+        }
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setStrokeCap(Paint.Cap.BUTT);
+
+        // ---- 网状斑纹：身体和脖子上不规则多边形斑块，浅色描边 ----
+        // {x, y, 半径, 相位}
+        float[][] spots = {
+                {-0.22f, 0.14f, 0.052f, 0f}, {-0.09f, 0.08f, 0.056f, 1f},
+                {0.06f, 0.14f, 0.050f, 2f}, {-0.17f, 0.27f, 0.054f, 1f},
+                {0.00f, 0.26f, 0.048f, 0f}, {0.15f, 0.22f, 0.042f, 2f},
+                {0.12f, 0.02f, 0.040f, 1f}, {0.19f, -0.10f, 0.038f, 0f},
+                {0.26f, -0.22f, 0.034f, 2f}, {0.33f, -0.32f, 0.028f, 1f},
+                {0.30f, -0.02f, 0.030f, 0f}, {-0.25f, 0.34f, 0.030f, 2f},
+        };
+        pSceneLine.setColor(0xFFFBE0A8);
+        pSceneLine.setStrokeWidth(Math.max(dp(1f), s * 0.012f));
+        for (float[] sp : spots) {
+            float x = cx + sp[0] * s, y = cy + sp[1] * s, r = sp[2] * s;
+            Path poly = new Path();
+            for (int i = 0; i < 6; i++) {
+                double ang = i * Math.PI / 3 + sp[3] * 0.5;
+                float rr = r * (0.86f + 0.14f * ((i + (int) sp[3]) % 3));
+                float px = x + (float) (Math.cos(ang) * rr);
+                float py = y + (float) (Math.sin(ang) * rr * 0.86f);
+                if (i == 0) poly.moveTo(px, py); else poly.lineTo(px, py);
+            }
+            poly.close();
+            pFill.setColor(0xFF9B5D2A);
+            c.drawPath(poly, pFill);
+            c.drawPath(poly, pSceneLine);
+        }
+
+        // ---- 头：从脖顶伸出的长头，口鼻朝右 ----
+        Path head = new Path();
+        head.moveTo(cx + s * 0.30f, cy - s * 0.42f);
+        head.quadTo(cx + s * 0.46f, cy - s * 0.48f, cx + s * 0.54f, cy - s * 0.38f);
+        head.quadTo(cx + s * 0.60f, cy - s * 0.32f, cx + s * 0.56f, cy - s * 0.26f);
+        head.quadTo(cx + s * 0.40f, cy - s * 0.26f, cx + s * 0.30f, cy - s * 0.32f);
+        head.close();
+        pFill.setColor(0xFFF5C344);
+        c.drawPath(head, pFill);
+        // 口鼻（浅米色）
+        pFill.setColor(0xFFEBD09A);
+        c.drawOval(new RectF(cx + s * 0.48f, cy - s * 0.38f,
+                cx + s * 0.59f, cy - s * 0.27f), pFill);
+        // 鼻孔
+        pFill.setColor(0xFF7A4A24);
+        c.drawCircle(cx + s * 0.55f, cy - s * 0.31f, s * 0.012f, pFill);
+        // 嘴缝
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(s * 0.012f);
+        pFill.setColor(0xFF8A5326);
+        c.drawLine(cx + s * 0.50f, cy - s * 0.26f, cx + s * 0.57f, cy - s * 0.27f, pFill);
+        pFill.setStyle(Paint.Style.FILL);
+
+        // 耳朵（叶形，深棕内耳）
+        pFill.setColor(0xFFE8A52C);
+        Path ear = new Path();
+        ear.moveTo(cx + s * 0.28f, cy - s * 0.40f);
+        ear.quadTo(cx + s * 0.16f, cy - s * 0.48f, cx + s * 0.22f, cy - s * 0.28f);
+        ear.quadTo(cx + s * 0.26f, cy - s * 0.30f, cx + s * 0.28f, cy - s * 0.40f);
+        ear.close();
+        c.drawPath(ear, pFill);
+        pFill.setColor(0xFFC9843A);
+        c.drawOval(new RectF(cx + s * 0.20f, cy - s * 0.41f,
+                cx + s * 0.27f, cy - s * 0.31f), pFill);
+
+        // 头顶两只带毛球的角（ossicone）
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(s * 0.030f);
+        pFill.setStrokeCap(Paint.Cap.ROUND);
+        pFill.setColor(0xFFB57A38);
+        c.drawLine(cx + s * 0.36f, cy - s * 0.44f, cx + s * 0.35f, cy - s * 0.56f, pFill);
+        c.drawLine(cx + s * 0.47f, cy - s * 0.41f, cx + s * 0.49f, cy - s * 0.53f, pFill);
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setStrokeCap(Paint.Cap.BUTT);
+        pFill.setColor(0xFF7A4A24);
+        c.drawCircle(cx + s * 0.35f, cy - s * 0.57f, s * 0.032f, pFill);
+        c.drawCircle(cx + s * 0.49f, cy - s * 0.54f, s * 0.032f, pFill);
+
+        // 眼睛：眼白 + 深色瞳孔 + 高光，长睫毛
+        pFill.setColor(0xFFFFFFFF);
+        c.drawOval(new RectF(cx + s * 0.40f, cy - s * 0.41f,
+                cx + s * 0.50f, cy - s * 0.33f), pFill);
+        pFill.setColor(0xFF3B2312);
+        c.drawOval(new RectF(cx + s * 0.44f, cy - s * 0.40f,
+                cx + s * 0.50f, cy - s * 0.34f), pFill);
+        pFill.setColor(0xFFFFFFFF);
+        c.drawCircle(cx + s * 0.455f, cy - s * 0.385f, s * 0.009f, pFill);
+    }
+
+    /** 小鸭：黄色圆身体 + 白脸 HT 扁嘴 + 小翅膀，手绘避免 🦆 在部分字体显示成 X。 */
+    private void drawIconDuck(Canvas c, float cx, float cy, float s) {
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setAlpha(255);
+        pFill.setShader(null);
+        // 身体（椭圆，黄）
+        pFill.setColor(0xFFFFD21A);
+        c.drawOval(new RectF(cx - s * 0.34f, cy - s * 0.06f,
+                cx + s * 0.34f, cy + s * 0.42f), pFill);
+        // 尾巴（身体左上翘起的小尖）
+        Path tail = new Path();
+        tail.moveTo(cx - s * 0.30f, cy + s * 0.04f);
+        tail.lineTo(cx - s * 0.48f, cy - s * 0.12f);
+        tail.lineTo(cx - s * 0.26f, cy - s * 0.02f);
+        tail.close();
+        c.drawPath(tail, pFill);
+        // 脖子 + 头（右上）
+        Path neck = new Path();
+        neck.moveTo(cx + s * 0.10f, cy - s * 0.02f);
+        neck.lineTo(cx + s * 0.22f, cy - s * 0.34f);
+        neck.lineTo(cx + s * 0.42f, cy - s * 0.30f);
+        neck.lineTo(cx + s * 0.24f, cy + s * 0.06f);
+        neck.close();
+        c.drawPath(neck, pFill);
+        pFill.setColor(0xFFFFDD33);
+        c.drawCircle(cx + s * 0.30f, cy - s * 0.40f, s * 0.20f, pFill);
+        // 扁嘴（橘色，向右伸出）
+        pFill.setColor(0xFFFF8F24);
+        c.drawOval(new RectF(cx + s * 0.38f, cy - s * 0.36f,
+                cx + s * 0.64f, cy - s * 0.22f), pFill);
+        pFill.setColor(0xFFE67A12);
+        c.drawOval(new RectF(cx + s * 0.38f, cy - s * 0.29f,
+                cx + s * 0.60f, cy - s * 0.20f), pFill);
+        // 翅膀（身体上一片浅黄弧）
+        pFill.setColor(0xFFFFE45C);
+        Path wing = new Path();
+        wing.moveTo(cx - s * 0.10f, cy + s * 0.14f);
+        wing.quadTo(cx + s * 0.08f, cy + s * 0.10f, cx + s * 0.14f, cy + s * 0.28f);
+        wing.quadTo(cx - s * 0.02f, cy + s * 0.34f, cx - s * 0.10f, cy + s * 0.14f);
+        wing.close();
+        c.drawPath(wing, pFill);
+        // 眼睛
+        pFill.setColor(0xFF3E2723);
+        c.drawCircle(cx + s * 0.35f, cy - s * 0.44f, s * 0.026f, pFill);
+        // 脚（橘色小蹼）
+        pFill.setColor(0xFFFF8F24);
+        c.drawOval(new RectF(cx - s * 0.06f, cy + s * 0.40f,
+                cx + s * 0.08f, cy + s * 0.48f), pFill);
+        c.drawOval(new RectF(cx + s * 0.12f, cy + s * 0.40f,
+                cx + s * 0.26f, cy + s * 0.48f), pFill);
     }
 
     private void drawIconFirefighter(Canvas c, float cx, float cy, float s) {
@@ -3038,11 +3728,13 @@ public class GameView extends View {
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        // 天空
-        p.setShader(new LinearGradient(0, 0, 0, S, 0xFF9AD0F5, 0xFFE9F7FF,
-                Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, S, S, p);
-        p.setShader(null);
+        // 天空按 3 列不同深浅，避免中间行两块纯天空完全一样
+        float gTop = S * 0.66f;
+        int[] skyCols = {0xFFB3E5FC, 0xFF81D4FA, 0xFF4FC3F7}; // 左浅 中 右深
+        for (int col = 0; col < 3; col++) {
+            p.setColor(skyCols[col]);
+            c.drawRect(col * S / 3f, 0, (col + 1) * S / 3f, gTop, p);
+        }
 
         // 太阳和云，让每个格子都有内容，不会出现大片空白碎片
         p.setColor(0xFFFFE082);
@@ -3052,21 +3744,143 @@ public class GameView extends View {
         c.drawCircle(S * 0.28f, S * 0.145f, S * 0.072f, p);
         c.drawCircle(S * 0.36f, S * 0.175f, S * 0.055f, p);
 
-        // 草地
-        p.setColor(0xFFA5D66A);
-        c.drawRect(0, S * 0.66f, S, S, p);
-        p.setColor(0xFF8BC34A);
-        c.drawRect(0, S * 0.66f, S, S * 0.685f, p);
+        // 中行两格再各加一个小图案：中间气球、右边小鸟，彻底区分两块天空
+        p.setColor(0xFFEF5350);
+        c.drawCircle(S * 0.50f, S * 0.40f, S * 0.035f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(S * 0.006f);
+        p.setColor(0xFF616161);
+        c.drawLine(S * 0.50f, S * 0.435f, S * 0.49f, S * 0.49f, p);
+        p.setStrokeWidth(S * 0.012f);
+        p.setColor(0xFF37474F);
+        Path bird = new Path();
+        bird.moveTo(S * 0.72f, S * 0.40f);
+        bird.quadTo(S * 0.77f, S * 0.35f, S * 0.82f, S * 0.40f);
+        bird.quadTo(S * 0.87f, S * 0.35f, S * 0.92f, S * 0.40f);
+        c.drawPath(bird, p);
+        p.setStyle(Paint.Style.FILL);
+
+        // 草地：按 3 列用不同深浅的绿，让底部三块拼图各不相同
+        // （原来整行纯色，切出来是 3 个一模一样的绿块，宝宝分不清放哪）
+        int[] grassCols = {0xFFC5E8A0, 0xFFA5D66A, 0xFF8FC95A}; // 左浅 中 右深
+        for (int col = 0; col < 3; col++) {
+            p.setColor(grassCols[col]);
+            c.drawRect(col * S / 3f, gTop, (col + 1) * S / 3f, S, p);
+        }
+        p.setColor(0xFF7CB342);
+        c.drawRect(0, gTop, S, S * 0.685f, p);
+
+        // 每列一个小图案，进一步区分三块（小花 / 蘑菇 / 小草丛），都在草地范围内
+        drawPuzzleGrassDecor(c, p, S);
 
         // 主体
         Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
         tp.setTextAlign(Paint.Align.CENTER);
         tp.setTextSize(S * 0.60f);
         String e = ANIMALS[pic][0];
-        Paint.FontMetrics fm = tp.getFontMetrics();
-        c.drawText(e, S / 2f, S * 0.60f - (fm.ascent + fm.descent) / 2f, tp);
+        String png = emojiPngName(e);
+        Bitmap emo = png == null ? null : img(png);
+        if (emo != null) {
+            float es = S * 0.60f;
+            float sc = es / emo.getHeight();
+            float ew = emo.getWidth() * sc;
+            Paint ep = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            RectF edst = new RectF(S / 2f - ew / 2f, S * 0.60f - es / 2f,
+                    S / 2f + ew / 2f, S * 0.60f + es / 2f);
+            c.drawBitmap(emo, null, edst, ep);
+        } else {
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            c.drawText(e, S / 2f, S * 0.60f - (fm.ascent + fm.descent) / 2f, tp);
+        }
 
         return b;
+    }
+
+    /** 拼图专用目标图：一个大大清楚的图案 + 纯色底，没有天空/草地杂物，目标一眼可见。 */
+    private Bitmap simplePuzzleBitmap(int pic) {
+        final int S = 720;
+        Bitmap b = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(SLIDE_BG[pic % SLIDE_BG.length]);
+        c.drawRect(0, 0, S, S, p);
+
+        // 一个大图案占满画面，每块都是它的一部分，拼回去的目标非常明确
+        String e = ANIMALS[pic][0];
+        String png = emojiPngName(e);
+        Bitmap emo = png == null ? null : img(png);
+        float es = S * 0.90f;
+        if (emo != null) {
+            float sc = es / emo.getHeight();
+            float ew = emo.getWidth() * sc;
+            if (ew > S * 0.94f) {
+                sc = S * 0.94f / emo.getWidth();
+                ew = S * 0.94f;
+                es = emo.getHeight() * sc;
+            }
+            RectF dst = new RectF(S / 2f - ew / 2f, S / 2f - es / 2f,
+                    S / 2f + ew / 2f, S / 2f + es / 2f);
+            Paint ep = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(emo, null, dst, ep);
+        } else {
+            p.setColor(0xFF263238);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(es);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            c.drawText(e, S / 2f, S / 2f - (fm.ascent + fm.descent) / 2f, p);
+        }
+        return b;
+    }
+
+    /** 拼图草地三列各画一个不同小图案，避免底部三块拼图完全相同。 */
+    private void drawPuzzleGrassDecor(Canvas c, Paint p, int S) {
+        float gTop = S * 0.66f;
+        // 左列：两朵小花（白 + 粉），放在左格中心 x=S/6
+        float lx = S / 6f;
+        p.setStyle(Paint.Style.FILL);
+        puzzleFlower(c, p, lx - S * 0.05f, gTop + S * 0.14f, S * 0.045f, 0xFFFFFFFF);
+        puzzleFlower(c, p, lx + S * 0.07f, gTop + S * 0.24f, S * 0.038f, 0xFFF48FB1);
+
+        // 右列：一丛小草 + 一朵黄花，放在右格中心 x=5S/6
+        float rx = S * 5f / 6f;
+        p.setColor(0xFF66BB6A);
+        for (int i = -2; i <= 2; i++) {
+            float bx = rx + i * S * 0.022f;
+            float tipX = rx + i * S * 0.045f;
+            Path blade = new Path();
+            blade.moveTo(bx - S * 0.008f, gTop + S * 0.30f);
+            blade.quadTo(tipX, gTop + S * 0.18f, tipX + S * 0.01f, gTop + S * 0.14f);
+            blade.quadTo(tipX, gTop + S * 0.20f, bx + S * 0.008f, gTop + S * 0.30f);
+            blade.close();
+            c.drawPath(blade, p);
+        }
+        puzzleFlower(c, p, rx + S * 0.02f, gTop + S * 0.10f, S * 0.042f, 0xFFFFD54F);
+
+        // 中列：一个小蘑菇，放在中格中心 x=S/2、草地偏下（主体 emoji 底边在 ~0.90S，
+        // 这里放 0.86S 处，多数动物脚下仍能看到一点）
+        float mx = S / 2f;
+        float my = gTop + S * 0.26f;
+        p.setColor(0xFFFFF3E0);
+        c.drawRect(mx - S * 0.018f, my, mx + S * 0.018f, my + S * 0.045f, p);
+        p.setColor(0xFFE57373);
+        c.drawArc(new RectF(mx - S * 0.045f, my - S * 0.030f,
+                mx + S * 0.045f, my + S * 0.018f), 180f, 180f, true, p);
+        p.setColor(0xFFFFFFFF);
+        c.drawCircle(mx - S * 0.018f, my - S * 0.008f, S * 0.007f, p);
+        c.drawCircle(mx + S * 0.016f, my - S * 0.012f, S * 0.006f, p);
+    }
+
+    /** 拼图草地装饰用小花：五瓣 + 黄色花芯。 */
+    private void puzzleFlower(Canvas c, Paint p, float cx, float cy, float r, int color) {
+        p.setColor(color);
+        for (int k = 0; k < 5; k++) {
+            double a = k * Math.PI * 2.0 / 5.0;
+            c.drawCircle(cx + (float) Math.cos(a) * r * 0.55f,
+                    cy + (float) Math.sin(a) * r * 0.55f, r * 0.45f, p);
+        }
+        p.setColor(0xFFFFD54F);
+        c.drawCircle(cx, cy, r * 0.38f, p);
     }
 
     // ---------------------------------------------------------------- 翻翻牌
@@ -3099,10 +3913,11 @@ public class GameView extends View {
             memFlipped[i] = false;
             memMatched[i] = false;
             memPop[i] = 0f;
+            memOpenAt[i] = 0L;
+            memGoneAt[i] = 0L;
         }
-        memFirst = -1;
         memMatches = 0;
-        memBusy = false;
+        memBusyUntil = 0L;
         prompt = "翻一翻，找一样的";
         promptKey = "m0q";
         layoutMemory();
@@ -3145,15 +3960,16 @@ public class GameView extends View {
 
         for (int i = 0; i < memCount; i++) {
             RectF r = cards[i];
+            if (memMatched[i]) {
+                // 配对成功：两张卡连同淡色空位一起消失，这里什么都不画。
+                continue;
+            }
             float sc = 1f + memPop[i] * 0.10f;
             c.save();
             c.translate(r.centerX(), r.centerY());
             c.scale(sc, sc);
             c.translate(-r.centerX(), -r.centerY());
-            if (memMatched[i]) {
-                drawCard(c, r, 0xFFE8F5E9);
-                drawAnimalOnCard(c, memIds[i], r);
-            } else if (memFlipped[i]) {
+            if (memFlipped[i]) {
                 drawCard(c, r, 0xFFFFFFFF);
                 drawAnimalOnCard(c, memIds[i], r);
             } else {
@@ -3184,35 +4000,53 @@ public class GameView extends View {
     }
 
     private void memTap(int i) {
-        if (nextRoundAt > 0L || memBusy) return;
         if (memMatched[i] || memFlipped[i]) return;
+        // 全部配对后的庆祝期，牌都已经亮着；点了也只忽略，不会卡住游戏。
+        if (nextRoundAt > 0L) return;
+        // 配对成功后的短暂展示期：让两张亮完再消失，期间第三张点不进来。
+        if (System.currentTimeMillis() < memBusyUntil) return;
+
+        // 第一动作永远是「立刻翻开这张」，绝不为语音或计时让路。
         memFlipped[i] = true;
         memPop[i] = 1f;
+        memOpenAt[i] = 0L;   // 0 = 正翻开等配对，保持亮着，不盖回
         invalidate();
-        if (memFirst < 0) {
-            memFirst = i;
-            return;
+
+        // 找另一张翻着、还没配对、也正等着配对的牌来比对。
+        int a = -1;
+        for (int j = 0; j < memCount; j++) {
+            if (j != i && memFlipped[j] && !memMatched[j] && memOpenAt[j] == 0L) {
+                a = j;
+                break;
+            }
         }
-        int a = memFirst;
-        memFirst = -1;
+        if (a < 0) return;   // 场上只有这一张翻着，保持翻开等宝宝点下一张
         if (memIds[a] == memIds[i]) {
-            memMatched[a] = true;
-            memMatched[i] = true;
+            // 先让第二张完整亮出来（含翻开缩放动画），再安排两张一起消失。
+            long now = System.currentTimeMillis();
+            long goneAt = now + 600L;
+            memGoneAt[a] = goneAt;
+            memGoneAt[i] = goneAt;
+            memBusyUntil = goneAt;
             memMatches++;
             burst(cards[i].centerX(), cards[i].centerY(), 18);
             int ms = host.say("a" + memIds[i] + "c");
             if (memMatches >= memCount / 2) {
                 streak++;
                 totalRight++;
-                nextRoundAt = System.currentTimeMillis() + Math.max(2800L, ms + 800L);
+                // 至少等卡牌消失后再进下一轮；语音更长就等语音播完。
+                nextRoundAt = Math.max(goneAt + 80L, now + ms + 120L);
                 if (streak >= 10) {
                     streak = 0;
                     partyPending = true;
                 }
             }
         } else {
-            memBusy = true;
-            memBackAt = System.currentTimeMillis() + 900L;
+            // 不匹配：两张各自延时盖回。这里不设全局 busy、不排队，
+            // 宝宝在这 600ms 里点任何别的牌都会立刻翻开、正常参与配对。
+            long backAt = System.currentTimeMillis() + 600L;
+            memOpenAt[a] = backAt;
+            memOpenAt[i] = backAt;
             host.say("w" + rnd.nextInt(3));
         }
     }
@@ -3230,60 +4064,323 @@ public class GameView extends View {
         repeatBtn.set(0f, 0f, 0f, 0f);
         curQuestionType = QT_NAME;
 
-        sortBinCount = streak < 4 ? 2 : 3;
-        // 只挑成员够多的组，保证每个筐都能拿出两张图
-        List<Integer> groups = new ArrayList<Integer>();
-        for (int g = 0; g < ANIMAL_GROUPS.length; g++) {
-            if (ANIMAL_GROUPS[g].length >= 2) groups.add(g);
-        }
-        Collections.shuffle(groups);
-        for (int i = 0; i < sortBinCount; i++) sortBins[i] = groups.get(i);
+        // 难度只体现在动物数，固定 10 题曲线：2/2/3/3/4/4/6/6/9/9（和认一认一致）。
+        // 复用 ANIMAL_OPTS={2,3,4,6,9}、每档 2 题，第 11 题回到 2 只。
+        int level = Math.min(ANIMAL_OPTS.length - 1, feedStep / ANIMAL_PER_LEVEL);
+        feedAnimalN = ANIMAL_OPTS[level];
 
-        List<Integer> deck = new ArrayList<Integer>();
-        for (int i = 0; i < sortBinCount; i++) {
-            List<Integer> members = new ArrayList<Integer>();
-            for (int k : ANIMAL_GROUPS[sortBins[i]]) members.add(k);
-            Collections.shuffle(members);
-            deck.add(members.get(0));
-            deck.add(members.get(1));
+        // 随机抽不重复的动物-食物对
+        List<Integer> pairs = new ArrayList<Integer>();
+        for (int i = 0; i < FEED_ANIMALS.length; i++) pairs.add(i);
+        Collections.shuffle(pairs);
+        for (int i = 0; i < feedAnimalN; i++) {
+            int p = pairs.get(i);
+            feedAnimals[i] = FEED_ANIMALS[p];
+            feedWant[i] = FEED_FOODS[p];
+            feedFull[i] = false;
+            feedChew[i] = 0f;
         }
-        Collections.shuffle(deck);
-        sortTotal = deck.size();
-        for (int i = 0; i < sortTotal; i++) sortItems[i] = deck.get(i);
-        sortIdx = 0;
-        sortAnimal = sortItems[0];
-        sortHeld = false;
-        sortPointerId = -1;
-        sortPop = 0f;
-        prompt = "把小动物送回家";
-        promptKey = "t0q";
+
+        // 食物盘：动物几只就几个食物，一一对应，没有多余食物
+        List<Integer> foods = new ArrayList<Integer>();
+        for (int i = 0; i < feedAnimalN; i++) foods.add(feedWant[i]);
+        Collections.shuffle(foods);
+        feedFoodN = foods.size();
+        for (int i = 0; i < feedFoodN; i++) {
+            feedFoods[i] = foods.get(i);
+            feedEaten[i] = false;
+            feedFoodRects[i].set(0f, 0f, 0f, 0f);
+        }
+
+        feedDrag = -1;
+        feedPointerId = -1;
+        feedFullCount = 0;
+        feedDoneAt = 0L;
+        prompt = "把好吃的喂给小动物";
+        promptKey = "fd0q";
         layoutSort();
         lastSayAt = System.currentTimeMillis();
         host.say(promptKey);
         invalidate();
     }
 
+    // ---------------------------------------------------------------- 捉迷藏
+
+    /** 捉迷藏出题：一只动物藏在灌木后只露局部，下方给 2~4 个动物选项，
+     *  让宝宝选出「躲在里面的是谁」。一轮 10 题，难度递进：
+     *  step 0-1：2 选 1，露大半身；step 2-3：3 选 1，露大半身；
+     *  step 4-5：3 选 1，只露头顶；step 6-7：4 选 1，只露头顶；
+     *  step 8-9：4 选 1，只露一点。第 11 题回到第 1 档。 */
+    private void startHide() {
+        screen = PLAY;
+        opts.clear();
+        correctIdx = -1;
+        nextRoundAt = 0L;
+        showShape = 0;
+        roundStartAt = System.currentTimeMillis();
+        reminded = false;
+        repeatBtn.set(0f, 0f, 0f, 0f);
+        curQuestionType = QT_NAME;
+
+        int cnt;
+        if (hideStep < 2)       { hideLevel = 0; cnt = 2; }
+        else if (hideStep < 4)  { hideLevel = 0; cnt = 3; }
+        else if (hideStep < 6)  { hideLevel = 1; cnt = 3; }
+        else if (hideStep < 8)  { hideLevel = 1; cnt = 4; }
+        else                    { hideLevel = 2; cnt = 4; }
+
+        // 目标从宝宝熟悉的前 20 种动物里挑，尽量别和上题相同
+        List<Integer> pool = new ArrayList<Integer>();
+        for (int i = 0; i < 20; i++) pool.add(i);
+        hideTarget = pickTarget(pool, 20);
+        if (hideTarget == lastTgt) {
+            hideTarget = pickTarget(pool, 20);
+        }
+        curTgt = hideTarget;
+
+        // 选项：目标 + 同类干扰项，打乱；correctIdx 指向目标
+        List<Integer> idx = animalOptions(hideTarget, cnt);
+        for (int k : idx) {
+            Opt o = new Opt();
+            o.kind = 0;
+            o.key = k;
+            o.emoji = ANIMALS[k][0];
+            o.name = ANIMALS[k][1];
+            o.sound = ANIMALS[k][2];
+            opts.add(o);
+            if (k == hideTarget) correctIdx = opts.size() - 1;
+        }
+
+        hideFound = false;
+        hidePop = 0f;
+        hideFoundAt = 0L;
+        layoutHide();
+        promptKey = "h0q";
+        prompt = "找一找，谁躲在里面？";
+        lastSayAt = System.currentTimeMillis();
+        host.say(promptKey);
+        invalidate();
+    }
+
+    /** 灌木丛区域：上半屏中间，动物从灌木后探出。 */
+    private void layoutHide() {
+        int w = getWidth();
+        int h = getHeight();
+        float pad = dp(16);
+        float top = Math.max(homeBtn.bottom + dp(10), h * 0.14f);
+        float bottom = h * 0.54f;                 // 上半屏给草地场景
+        float cw = w * 0.52f;
+        float ch = bottom - top;
+        hideRect.set((w - cw) / 2f, top, (w + cw) / 2f, top + ch);
+    }
+
     private void layoutSort() {
         int w = getWidth();
         int h = getHeight();
         float pad = dp(16);
-        float top = Math.max(homeBtn.bottom + dp(46), h * 0.14f);
-        float cardH = Math.min(h * 0.23f, w * 0.44f);
-        float cardW = cardH * 1.22f;
-        sortCard.set((w - cardW) / 2f, top, (w + cardW) / 2f, top + cardH);
-        sortX = sortCard.centerX();
-        sortY = sortCard.centerY();
 
-        float binTop = sortCard.bottom + dp(40);
-        float binBottom = h - dp(28);
-        float binH = Math.min((binBottom - binTop) * 0.72f, h * 0.20f);
-        float gap = dp(14);
-        float bw = (w - pad * 2f - gap * (sortBinCount - 1)) / sortBinCount;
-        float bt = binTop + (binBottom - binTop - binH) / 2f;
-        for (int i = 0; i < sortBinCount; i++) {
-            float l = pad + i * (bw + gap);
-            sortBinRects[i].set(l, bt, l + bw, bt + binH);
+        // 动物坐在餐桌前，按数量分行：
+        //   2/3 只 → 1 行，4/6 只 → 2 行，9 只 → 3 行。
+        // 每格取正方形居中，行数多时卡片自动变小，绝不溢出。
+        int rows = feedAnimalN <= 3 ? 1 : (feedAnimalN <= 6 ? 2 : 3);
+        int cols = (feedAnimalN + rows - 1) / rows;   // 向上取整
+        float top = Math.max(homeBtn.bottom + dp(70), h * 0.18f);
+        float animalBottom = h * 0.62f;
+        float gap = dp(8);
+        float cellW = (w - pad * 2f - gap * (cols - 1)) / cols;
+        float cellH = (animalBottom - top - gap * (rows - 1)) / rows;
+        float side = Math.min(cellW, cellH);          // 正方形卡片
+        for (int i = 0; i < feedAnimalN; i++) {
+            int row = i / cols, col = i % cols;
+            float gx = pad + col * (cellW + gap);
+            float gy = top + row * (cellH + gap);
+            float gcx = gx + cellW / 2f, gcy = gy + cellH / 2f;
+            feedAnimalRects[i].set(gcx - side / 2f, gcy - side / 2f,
+                    gcx + side / 2f, gcy + side / 2f);
         }
+
+        // 下排：食物托盘。用户要的是「宽度」= 托盘竖直方向的厚度变小，
+        // 不是横向长度。所以横向恢复铺满，纵向收窄到食物高度的 1.5 倍。
+        int foodCols = feedFoodN;
+        // 单个食物格子按列数自适应：2 只时和原来一样大（w*0.20），9 只时自动缩小，
+        // 保证 foodCols 个食物 + 间隔正好铺满屏幕宽度，绝不溢出。
+        float avail = w - dp(20) * 2f;                  // 左右各留一点边
+        float gapRatio = 0.20f;                         // 间隔 = 格子 × 0.20
+        float fsize = Math.min(Math.min(w * 0.20f, h * 0.18f),
+                avail / (foodCols + (foodCols - 1) * gapRatio));
+        float foodGap = fsize * gapRatio;               // 食物之间的小间隔
+        float trayH = fsize * 1.5f;                     // 托盘厚度 = 食物高度 × 1.5
+        float trayCy = h * 0.80f;                       // 托盘中心固定在下半区
+        float trayTop = trayCy - trayH / 2f;
+        float trayBottom = trayCy + trayH / 2f;
+        feedTrayRect.set(dp(10), trayTop, w - dp(10), trayBottom);  // 横向恢复铺满
+
+        float foodsSpan = foodCols * fsize + (foodCols - 1) * foodGap;
+        float firstCx = (w - foodsSpan) / 2f + fsize / 2f;
+        for (int i = 0; i < feedFoodN; i++) {
+            float cx = firstCx + i * (fsize + foodGap);
+            float cy = trayCy;
+            feedFoodHomeX[i] = cx;
+            feedFoodHomeY[i] = cy;
+            if (feedEaten[i]) continue;
+            feedFoodRects[i].set(cx - fsize / 2f, cy - fsize / 2f,
+                    cx + fsize / 2f, cy + fsize / 2f);
+        }
+    }
+
+    /** 捉迷藏画面：纯净草地+小花，动物藏在精美灌木后只露一部分。 */
+    private void drawHide(Canvas c, long t) {
+        int w = getWidth();
+        int h = getHeight();
+        // 草地铺满整屏（纯净草地，不加天空/太阳/云/波浪草坡）
+        pFill.setShader(new LinearGradient(0, 0, 0, h,
+                0xFFC8E6A0, 0xFF8BC34A, Shader.TileMode.CLAMP));
+        pFill.setColor(0xFF000000);
+        c.drawRect(0, 0, w, h, pFill);
+        pFill.setShader(null);
+
+        // 草地小野花（放中部两侧，避开顶部题面文字和中间灌木）
+        float fy = h * 0.26f;
+        drawHideFlower(c, w * 0.08f, fy, dp(7), 0xFFFFFFFF);
+        drawHideFlower(c, w * 0.19f, fy + dp(14), dp(6), 0xFFFFD54F);
+        drawHideFlower(c, w * 0.79f, fy + dp(6), dp(7), 0xFFF8BBD0);
+        drawHideFlower(c, w * 0.91f, fy + dp(18), dp(6), 0xFFFFFFFF);
+        drawHideFlower(c, w * 0.05f, h * 0.34f, dp(6), 0xFFFFD54F);
+        drawHideFlower(c, w * 0.95f, h * 0.36f, dp(7), 0xFFF8BBD0);
+
+        RectF r = hideRect;
+        float cx = r.centerX();
+        float baseY = r.bottom;
+        float bushW = r.width() * 0.92f;
+        float bushH = Math.min(r.height() * 0.62f, bushW * 0.85f);
+        float by = baseY - bushH * 0.42f;
+        float bushCrest = by - bushH * 0.42f;   // 灌木视觉上缘
+
+        float animalSize = Math.min(r.width(), r.height()) * 0.66f;
+        float acx = cx;
+        float acy;
+        if (hideFound || hidePop > 0f) {
+            // 答对后整只蹦出灌木
+            acy = bushCrest - animalSize * 0.42f;
+            if (hidePop > 0f) {
+                float jump = (float) Math.sin((1f - hidePop) * Math.PI) * bushH * 0.5f;
+                acy -= jump;
+            }
+        } else {
+            // 难度递进：动物中心相对灌木上缘的偏移 up，露出比例 = up + 0.5。
+            // level0 露一半(up=0)、level1 露约0.4(up=-0.10)、level2 露约0.3(up=-0.20)。
+            // 以前 level0 用 0.34 露出 84% 几乎全露；up=-0.30 时最难档只露 1/5，
+            // 加上叶片曾越过 bushCrest 把它全盖住 → 完全看不出答案（用户实测反馈），
+            // 故最难档放宽到露约 0.3，保证能看到头顶/触角等辨识特征。
+            float up = hideLevel == 0 ? 0.0f : (hideLevel == 1 ? -0.10f : -0.20f);
+            acy = bushCrest - animalSize * up;
+        }
+        drawAnimalOnCard(c, hideTarget,
+                new RectF(acx - animalSize / 2f, acy - animalSize / 2f,
+                        acx + animalSize / 2f, acy + animalSize / 2f));
+        if (hideFound && hidePop > 0f) {
+            pText.setColor(0xFF2E7D32);
+            pText.setTextSize(dp(22));
+            drawCenter(c, "你好！", acx, acy - animalSize * 0.60f);
+        }
+
+        // 精美灌木：不规则剪影打底 + 多层叶片 + 小花，盖住动物下半身
+        drawHideBush(c, cx, baseY, bushCrest, bushW, bushH);
+
+        // 草地铺满全屏会盖住 drawPlay 里先画的返回键，这里在最顶层补画一次
+        drawHomeButton(c, dp(16));
+
+        if (hidePop > 0f) invalidate();
+    }
+
+    /** 草地小野花。 */
+    private void drawHideFlower(Canvas c, float x, float y, float r, int color) {
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(color);
+        for (int k = 0; k < 5; k++) {
+            double a = k * Math.PI * 2.0 / 5.0;
+            c.drawCircle(x + (float) Math.cos(a) * r * 0.52f,
+                    y + (float) Math.sin(a) * r * 0.52f, r * 0.46f, pFill);
+        }
+        pFill.setColor(0xFFFFD54F);
+        c.drawCircle(x, y, r * 0.38f, pFill);
+    }
+
+    /** 一片卵形叶（可旋转），带浅色叶脉高光。 */
+    private void drawHideLeaf(Canvas c, float x, float y, float lw, float lh,
+                              float deg, int color) {
+        c.save();
+        c.translate(x, y);
+        c.rotate(deg);
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(color);
+        Path leaf = new Path();
+        leaf.moveTo(0, -lh * 0.50f);
+        leaf.quadTo(lw * 0.66f, -lh * 0.08f, 0, lh * 0.50f);
+        leaf.quadTo(-lw * 0.66f, -lh * 0.08f, 0, -lh * 0.50f);
+        leaf.close();
+        c.drawPath(leaf, pFill);
+        pSceneLine.setStyle(Paint.Style.STROKE);
+        pSceneLine.setColor(0x4DFFFFFF);
+        pSceneLine.setStrokeWidth(Math.max(dp(0.8f), lw * 0.05f));
+        c.drawLine(0, lh * 0.30f, 0, -lh * 0.32f, pSceneLine);
+        c.restore();
+    }
+
+    /** 精美灌木丛：不规则剪影打底 + 多层叶片 + 小花，不再用几个大椭圆堆叠。 */
+    private void drawHideBush(Canvas c, float cx, float baseY, float topY,
+                              float bw, float bh) {
+        // 关键：灌木任何部分都不能越过 topY(=bushCrest) 这条遮挡线，
+        // 否则会把本该露出的动物头顶也盖掉，导致最难档完全看不出答案。
+        // 用 clipRect 兜底：叶片旋转后的尖端也不越线。
+        c.save();
+        c.clipRect(cx - bw * 0.75f, topY, cx + bw * 0.75f, baseY + bh * 0.35f);
+
+        // 1) 不规则剪影打底，确保完全盖住动物下半身
+        Path base = new Path();
+        base.moveTo(cx - bw * 0.52f, baseY);
+        base.quadTo(cx - bw * 0.58f, topY + bh * 0.34f, cx - bw * 0.36f, topY + bh * 0.10f);
+        base.quadTo(cx - bw * 0.22f, topY + bh * 0.02f, cx - bw * 0.06f, topY + bh * 0.14f);
+        base.quadTo(cx + bw * 0.12f, topY + bh * 0.01f, cx + bw * 0.30f, topY + bh * 0.15f);
+        base.quadTo(cx + bw * 0.56f, topY + bh * 0.28f, cx + bw * 0.52f, baseY);
+        base.close();
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(0xFF2E7D32);
+        c.drawPath(base, pFill);
+
+        // 2) 多层叶片（深浅交错，带叶脉高光）
+        // 顶部两排的 cy 抬到 0.32~0.44，保证叶片最高点不低于 topY。
+        int[] greens = {0xFF43A047, 0xFF388E3C, 0xFF4CAF50,
+                0xFF66BB6A, 0xFF2E7D32, 0xFF4CAF50};
+        float[][] layout = {
+                {-0.40f, 0.74f,  26f}, {-0.26f, 0.82f, -18f},
+                {-0.10f, 0.72f,  34f}, { 0.06f, 0.84f, -24f},
+                { 0.22f, 0.72f,  20f}, { 0.38f, 0.80f, -30f},
+                {-0.34f, 0.56f, -14f}, {-0.18f, 0.60f,  28f},
+                {-0.02f, 0.54f, -22f}, { 0.14f, 0.58f,  24f},
+                { 0.32f, 0.56f, -28f},
+                {-0.26f, 0.42f,  22f}, {-0.10f, 0.40f, -32f},
+                { 0.08f, 0.42f,  18f}, { 0.26f, 0.44f, -24f},
+                {-0.14f, 0.34f,  30f}, { 0.04f, 0.32f, -20f},
+                { 0.20f, 0.36f,  26f},
+        };
+        float lw = bw * 0.22f, lh = bh * 0.34f;
+        for (int i = 0; i < layout.length; i++) {
+            drawHideLeaf(c,
+                    cx + layout[i][0] * bw,
+                    topY + layout[i][1] * bh,
+                    lw, lh, layout[i][2], greens[i % greens.length]);
+        }
+
+        // 3) 小花点缀
+        float[][] fl = {{-0.30f, 0.50f}, {0.13f, 0.44f},
+                        {0.36f, 0.66f}, {-0.05f, 0.38f}};
+        int[] fc = {0xFFFFFFFF, 0xFFFFD54F, 0xFFF8BBD0, 0xFFFFFFFF};
+        for (int i = 0; i < fl.length; i++) {
+            drawHideFlower(c, cx + fl[i][0] * bw, topY + fl[i][1] * bh,
+                    bw * 0.045f, fc[i]);
+        }
+        c.restore();
     }
 
     private void drawSort(Canvas c) {
@@ -3293,83 +4390,716 @@ public class GameView extends View {
         pText.setTextSize(Math.min(w, h) * 0.052f);
         drawCenter(c, prompt, w / 2f, Math.max(homeBtn.bottom + dp(10), h * 0.112f));
 
-        for (int i = 0; i < sortBinCount; i++) {
-            RectF bin = sortBinRects[i];
-            drawCard(c, bin, 0xFFFFF3E0);
-            pText.setColor(0xFF8D4E1B);
-            pText.setTextSize(Math.min(bin.width(), bin.height()) * 0.22f);
-            pText.setStyle(Paint.Style.FILL);
-            drawCenter(c, GROUP_NAMES[sortBins[i]], bin.centerX(), bin.centerY());
+        // 餐桌：上排动物
+        for (int i = 0; i < feedAnimalN; i++) {
+            drawDiner(c, i);
         }
 
-        if (sortIdx >= sortTotal) {
-            pText.setColor(0xFF2E7D32);
-            pText.setTextSize(Math.min(w, h) * 0.070f);
-            drawCenter(c, "都送好啦！", w / 2f, sortCard.centerY());
+        // 食物托盘：竖直厚度 = 食物高度 × 1.5（layoutSort 里算好）
+        drawCard(c, feedTrayRect, 0xFFFFE0B2);
+        for (int i = 0; i < feedFoodN; i++) {
+            if (feedEaten[i]) continue;               // 已被吃掉的不再画
+            if (i == feedDrag) continue;              // 正在拖的那个单独画在最上层
+            RectF r = feedFoodRects[i];
+            drawFood(c, feedFoods[i], r.centerX(), r.centerY(), Math.min(r.width(), r.height()));
+        }
+        if (feedDrag >= 0) {
+            RectF r = feedFoodRects[feedDrag];
+            c.save();
+            c.scale(1.15f, 1.15f);
+            c.translate(-r.centerX() * 0.15f, -r.centerY() * 0.15f);
+            drawFood(c, feedFoods[feedDrag], r.centerX(), r.centerY(),
+                    Math.min(r.width(), r.height()));
+            c.restore();
+        }
+
+        // 全部喂饱不再显示「都吃饱啦」文字：宝宝不识字，
+        // 收尾改由 sortUp 里最后一只喂对时撒一大把彩花来表达。
+    }
+
+    /** 画一只坐在餐桌前的动物：盘子、身体、肚子(吃饱鼓起)、表情、想吃什么气泡。 */
+    private void drawDiner(Canvas c, int i) {
+        RectF r = feedAnimalRects[i];
+        float cx = r.centerX();
+        float cy = r.centerY();
+        float unit = Math.min(r.width(), r.height());
+        boolean full = feedFull[i];
+
+        // 座位盘子
+        pFill.setColor(full ? 0xFFC8E6C9 : 0xFFFFF3E0);
+        c.drawRoundRect(r, dp(20), dp(20), pFill);
+
+        float chew = feedChew[i];
+        float bob = chew > 0f ? (float) Math.sin(chew * Math.PI * 6) * unit * 0.03f * (1f - chew) : 0f;
+
+        // 动物本体（不画"饿/饱"的圆圈，喂对只保留右上角打勾）
+        RectF ar = new RectF(r.left + unit * 0.06f, r.top + unit * 0.12f + bob,
+                r.right - unit * 0.06f, r.bottom - unit * 0.10f + bob);
+        drawAnimalOnCard(c, feedAnimals[i], ar);
+
+        // 吃饱打勾
+        if (full) {
+            pFill.setColor(0xFF66BB6A);
+            c.drawCircle(r.right - unit * 0.20f, r.top + unit * 0.16f, unit * 0.11f, pFill);
+            pSceneLine.setColor(0xFFFFFFFF);
+            pSceneLine.setStrokeWidth(dp(3));
+            c.drawLine(r.right - unit * 0.25f, r.top + unit * 0.16f,
+                    r.right - unit * 0.21f, r.top + unit * 0.21f, pSceneLine);
+            c.drawLine(r.right - unit * 0.21f, r.top + unit * 0.21f,
+                    r.right - unit * 0.14f, r.top + unit * 0.10f, pSceneLine);
+        }
+    }
+
+    /** 食物图标：直接用系统 emoji 标准图形，ColorOS 上清晰又像。 */
+    private static final String[] FOOD_EMOJI = {
+            "🦴",  // bone
+            "🐟",  // fish
+            "🥕",  // carrot
+            "🎋",  // bamboo
+            "",    // grain：手绘
+            "🍌",  // banana
+            "",    // grass：手绘
+            "🌽",  // corn：改用 emoji 玉米（和认一认里的玉米图一致）
+            "🦟",  // mosquito：系统 emoji
+            "🐸",  // frog：蛇的食物（食物链）
+            "🐍",  // snake：猫头鹰的食物（食物链）
+            "",    // pinecone：手绘松果（松鼠，emoji 🌰 是栗子不像松果）
+            "🍯",  // honey：熊
+            "",    // sheep：手绘（狮子吃羊）
+            "🐛",  // caterpillar：改用系统 emoji 绿头毛毛虫（用户觉得比手绘版好看）
+            "🌸",  // flower：蝴蝶
+            "🍄",  // mushroom：刺猬
+            "🍇",  // grape：狐狸
+            "🍎",  // apple：马
+            "",    // branch：手绘带叶嫩枝（长颈鹿）
+            "🍃",  // leaf：毛毛虫
+            "🥬",  // cabbage：蜗牛
+            "",    // worm：手绘蚯蚓（小鱼，鱼吃蚯蚓是强常识）
+    };
+
+    private void drawFood(Canvas c, int type, float cx, float cy, float s) {
+        float size = s * 0.60f;   // 点击格子保持原大小，只缩小画出来的图形
+        if (type == FOOD_GRASS) {
+            drawGrass(c, cx, cy, size);   // 🌿 画出来是叶子，羊吃的是一丛青草
             return;
         }
+        if (type == FOOD_GRAIN) {
+            drawGrain(c, cx, cy, size);   // 谷子：一小堆黄色谷粒
+            return;
+        }
+        if (type == FOOD_BRANCH) {
+            drawBranch(c, cx, cy, size);    // 带叶嫩枝：棕色树枝+几片绿叶（长颈鹿）
+            return;
+        }
+        if (type == FOOD_SHEEP) {
+            // 羊：直接用动物卡片上的同一只 🐑，和动物里的羊长得完全一样（用户反馈手绘不像）
+            pText.setColor(0xFF000000);
+            pText.setTextSize(size);
+            drawCenter(c, "🐑", cx, cy);
+            return;
+        }
+        if (type == FOOD_ACORN) {
+            drawPinecone(c, cx, cy, size);  // 松果：棕色带层叠鳞片（松鼠）
+            return;
+        }
+        if (type == FOOD_WORM) {
+            drawWorm(c, cx, cy, size);      // 蚯蚓：细长弯曲的身体（小鸭）
+            return;
+        }
+        pText.setColor(0xFF000000);
+        pText.setTextSize(size);
+        drawCenter(c, FOOD_EMOJI[type], cx, cy);
+    }
 
-        c.save();
-        c.translate(sortX, sortY);
-        c.scale(1f + sortPop * 0.12f, 1f + sortPop * 0.12f);
-        c.translate(-sortX, -sortY);
-        drawCard(c, sortCard, 0xFFFFFFFF);
-        drawAnimalOnCard(c, sortAnimal, sortCard);
-        c.restore();
+    /** 谷子：一把金黄谷粒撒在地上（无碗、无地面斑，托盘底色就是地）。
+     *  每粒是饱满的卵形（一端略尖一端圆）、很小、没有中缝，带深浅和高光；
+     *  中心堆成小丘、周围零星散落几粒，严格按真实谷粒的形态画。 */
+    private void drawGrain(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+
+        // {x, y, 角度, 大小} —— 中心密集成堆，边缘零星散落
+        float[][] g = {
+                // 底层（最密）
+                {-0.48f, 0.42f, -28f, 1.00f}, {-0.28f, 0.48f, 14f, 0.95f},
+                {-0.08f, 0.44f, -12f, 1.05f}, { 0.13f, 0.50f, 22f, 0.92f},
+                { 0.33f, 0.45f, -20f, 1.00f}, { 0.52f, 0.40f, 30f, 0.96f},
+                {-0.38f, 0.22f, 32f, 1.00f}, {-0.18f, 0.26f, -22f, 0.94f},
+                { 0.02f, 0.24f, 10f, 1.02f}, { 0.23f, 0.28f, -32f, 0.92f},
+                { 0.43f, 0.22f, 18f, 1.00f},
+                // 中层
+                {-0.28f, 0.03f, -16f, 1.00f}, {-0.08f, 0.06f, 26f, 0.96f},
+                { 0.13f, 0.02f, -24f, 1.04f}, { 0.33f, 0.06f, 12f, 0.94f},
+                {-0.18f, -0.16f, 20f, 1.00f}, { 0.02f, -0.14f, -18f, 0.96f},
+                { 0.22f, -0.18f, 28f, 1.00f},
+                {-0.08f, -0.34f, -10f, 0.98f}, { 0.12f, -0.32f, 16f, 0.94f},
+                { 0.00f, -0.50f, 6f, 1.00f},
+                // 周围零星散落
+                {-0.74f, 0.28f, -42f, 0.90f}, { 0.72f, 0.32f, 38f, 0.88f},
+                {-0.62f, -0.30f, 48f, 0.86f}, { 0.64f, -0.26f, -44f, 0.90f},
+                {-0.44f, -0.56f, 24f, 0.84f}, { 0.46f, -0.52f, -30f, 0.88f},
+        };
+        float len = u * 0.125f;  // 谷粒半长（饱满卵形，比上一版短、不再细长）
+        float wid = u * 0.088f;  // 谷粒半宽
+        for (int i = 0; i < g.length; i++) {
+            float x = cx + g[i][0] * u;
+            float y = cy + g[i][1] * u;
+            c.save();
+            c.rotate(g[i][2], x, y);
+            float L = len * g[i][3], W = wid * g[i][3];
+            // 谷粒：一端略尖、一端圆的饱满卵形（Path 水滴形，无中缝）
+            Path p = new Path();
+            p.moveTo(x, y - L);
+            p.quadTo(x + W, y - L * 0.25f, x + W * 0.82f, y + L * 0.48f);
+            p.quadTo(x + W * 0.45f, y + L, x, y + L);
+            p.quadTo(x - W * 0.45f, y + L, x - W * 0.82f, y + L * 0.48f);
+            p.quadTo(x - W, y - L * 0.25f, x, y - L);
+            p.close();
+            pFill.setColor(i % 3 == 0 ? 0xFFFFCA28 : (i % 3 == 1 ? 0xFFFFD54F : 0xFFFFB300));
+            c.drawPath(p, pFill);
+            // 高光：一小点，让谷粒有立体感（不画中缝）
+            pFill.setColor(0xFFFFE082);
+            c.drawOval(new RectF(x - W * 0.42f, y - L * 0.42f,
+                    x - W * 0.02f, y - L * 0.02f), pFill);
+            c.restore();
+        }
+    }
+
+    /** 玉米：一根完整的玉米棒，竖立、上尖下粗，整齐排列的饱满玉米粒，
+     *  顶端一撮玉米须，底部两片绿苞叶。和「一碗小米」形态完全不同。 */
+    private void drawCorn(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+        float top = cy - u * 0.94f;
+        float bottom = cy + u * 0.94f;
+        float halfW = u * 0.46f;
+
+        // 玉米芯（棒子主体，上窄下宽的圆角长条）
+        pFill.setColor(0xFFF9A825);
+        c.drawRoundRect(new RectF(cx - halfW, top, cx + halfW, bottom),
+                halfW * 0.9f, halfW * 0.9f, pFill);
+
+        // 玉米粒：3 列 × 5 行，交错排列，圆润饱满带高光
+        float kw = halfW * 0.62f, kh = (bottom - top) / 5.6f;
+        for (int row = 0; row < 5; row++) {
+            for (int col = -1; col <= 1; col++) {
+                float x = cx + col * kw + ((row & 1) == 0 ? 0f : kw * 0.16f);
+                float y = top + kh * (row + 0.72f);
+                pFill.setColor(((row + col + 3) & 1) == 0 ? 0xFFFFCA28 : 0xFFFFB300);
+                c.drawOval(new RectF(x - kw * 0.48f, y - kh * 0.44f,
+                        x + kw * 0.48f, y + kh * 0.44f), pFill);
+                pFill.setColor(0xFFFFE082);
+                c.drawOval(new RectF(x - kw * 0.26f, y - kh * 0.30f,
+                        x + kw * 0.10f, y - kh * 0.02f), pFill);
+            }
+        }
+
+        // 顶端玉米须：几根浅褐细丝向外散开
+        pSceneLine.setColor(0xFFBCAAA4);
+        pSceneLine.setStrokeWidth(dp(1.6f));
+        for (int i = -2; i <= 2; i++) {
+            float sx = cx + i * halfW * 0.28f;
+            c.drawLine(sx, top + u * 0.06f, sx + i * u * 0.13f,
+                    top - u * (0.22f + (2 - Math.abs(i)) * 0.05f), pSceneLine);
+        }
+
+        // 底部两片绿苞叶，从下往上包住玉米下半部
+        pFill.setColor(0xFF66BB6A);
+        Path l = new Path();
+        l.moveTo(cx - halfW * 0.10f, bottom + u * 0.02f);
+        l.quadTo(cx - halfW * 1.45f, cy + u * 0.55f, cx - halfW * 1.05f, cy - u * 0.10f);
+        l.quadTo(cx - halfW * 0.55f, cy + u * 0.45f, cx - halfW * 0.10f, bottom + u * 0.02f);
+        l.close();
+        c.drawPath(l, pFill);
+        Path r = new Path();
+        r.moveTo(cx + halfW * 0.10f, bottom + u * 0.02f);
+        r.quadTo(cx + halfW * 1.45f, cy + u * 0.55f, cx + halfW * 1.05f, cy - u * 0.10f);
+        r.quadTo(cx + halfW * 0.55f, cy + u * 0.45f, cx + halfW * 0.10f, bottom + u * 0.02f);
+        r.close();
+        pFill.setColor(0xFF4CAF50);
+        c.drawPath(r, pFill);
+    }
+
+    /** 蚊子：侧视，灰褐细身体分节、圆头大眼、向左的长口针、一对透明翅膀和细腿。 */
+    private void drawMosquito(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+        // 身体沿水平方向：头在左、腹在右，略微上翘
+        float headX = cx - u * 0.52f, headY = cy - u * 0.10f;
+        float bodyY = cy;
+
+        // 一对透明翅膀（画在身体后面，先画）
+        pFill.setColor(0x88B3E5FC);
+        Path wing1 = new Path();
+        wing1.moveTo(cx - u * 0.10f, cy - u * 0.18f);
+        wing1.quadTo(cx + u * 0.30f, cy - u * 1.02f, cx + u * 0.78f, cy - u * 0.60f);
+        wing1.quadTo(cx + u * 0.36f, cy - u * 0.28f, cx - u * 0.10f, cy - u * 0.18f);
+        wing1.close();
+        c.drawPath(wing1, pFill);
+        Path wing2 = new Path();
+        wing2.moveTo(cx - u * 0.02f, cy - u * 0.14f);
+        wing2.quadTo(cx + u * 0.34f, cy - u * 0.78f, cx + u * 0.66f, cy - u * 0.34f);
+        wing2.quadTo(cx + u * 0.30f, cy - u * 0.16f, cx - u * 0.02f, cy - u * 0.14f);
+        wing2.close();
+        c.drawPath(wing2, pFill);
+
+        // 6 条细长腿
+        pSceneLine.setColor(0xFF5D4037);
+        pSceneLine.setStrokeWidth(dp(1.4f));
+        float[][] legs = {
+                {-0.30f, 0.72f}, {-0.10f, 0.86f}, {0.10f, 0.90f},
+                {0.30f, 0.86f}, {0.48f, 0.74f}, {0.62f, 0.58f}
+        };
+        for (float[] lg : legs) {
+            float lx = cx + lg[1] * u * 0.9f;
+            float kneeX = cx + (lg[1] + 0.18f) * u * 0.9f;
+            c.drawLine(cx + lg[0] * u, bodyY + u * 0.16f, kneeX, cy + u * 0.52f, pSceneLine);
+            c.drawLine(kneeX, cy + u * 0.52f, lx, cy + u * lg[1], pSceneLine);
+        }
+
+        // 分节腹部：胸口 + 腹节，灰褐色
+        pFill.setColor(0xFF795548);
+        c.drawOval(new RectF(cx - u * 0.18f, bodyY - u * 0.30f,
+                cx + u * 0.30f, bodyY + u * 0.30f), pFill);
+        pFill.setColor(0xFF8D6E63);
+        for (int i = 0; i < 4; i++) {
+            float bx = cx + (0.10f + i * 0.17f) * u;
+            float bw = u * (0.20f - i * 0.028f);
+            c.drawOval(new RectF(bx, bodyY - bw * 0.72f, bx + bw * 1.25f, bodyY + bw * 0.72f), pFill);
+        }
+        // 腹部末端的暗色尾尖
+        pFill.setColor(0xFF5D4037);
+        c.drawOval(new RectF(cx + u * 0.62f, bodyY - u * 0.13f,
+                cx + u * 0.84f, bodyY + u * 0.13f), pFill);
+
+        // 头：圆形，深褐色
+        pFill.setColor(0xFF6D4C41);
+        c.drawCircle(headX, headY, u * 0.30f, pFill);
+        // 大眼睛（红褐色，蚊子特征）
+        pFill.setColor(0xFFD84315);
+        c.drawCircle(headX - u * 0.06f, headY - u * 0.06f, u * 0.17f, pFill);
+        pFill.setColor(0xFF3E2723);
+        c.drawCircle(headX - u * 0.09f, headY - u * 0.06f, u * 0.08f, pFill);
+
+        // 长口针（向左下伸出，叮人的针）
+        pSceneLine.setColor(0xFF37474F);
+        pSceneLine.setStrokeWidth(dp(1.6f));
+        c.drawLine(headX - u * 0.18f, headY + u * 0.14f,
+                headX - u * 0.92f, headY + u * 0.52f, pSceneLine);
+        // 两根触角
+        pSceneLine.setStrokeWidth(dp(1.2f));
+        c.drawLine(headX - u * 0.02f, headY - u * 0.24f,
+                headX - u * 0.34f, headY - u * 0.70f, pSceneLine);
+        c.drawLine(headX + u * 0.10f, headY - u * 0.22f,
+                headX - u * 0.10f, headY - u * 0.74f, pSceneLine);
+    }
+
+    /** 带叶嫩枝：一根弯曲的棕色枝条，生动地长着几片有叶脉的绿叶和嫩芽，
+     *  是长颈鹿爱吃的树叶。和毛毛虫单片 🍃 落叶形态完全不同，同框不混淆。 */
+    private void drawBranch(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+
+        // ---- 主枝：一条从右下弯向左上的木质枝条（用描边曲线）----
+        Path branch = new Path();
+        branch.moveTo(cx - u * 0.52f, cy + u * 0.86f);
+        branch.quadTo(cx - u * 0.10f, cy + u * 0.24f, cx + u * 0.10f, cy - u * 0.20f);
+        branch.quadTo(cx + u * 0.24f, cy - u * 0.58f, cx + u * 0.36f, cy - u * 0.84f);
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeCap(Paint.Cap.ROUND);
+        pFill.setStrokeWidth(dp(5f));
+        pFill.setColor(0xFF7A5230);
+        c.drawPath(branch, pFill);
+        // 枝条高光（细的浅棕线）
+        pFill.setStrokeWidth(dp(1.8f));
+        pFill.setColor(0xFFB18355);
+        c.drawPath(branch, pFill);
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setStrokeCap(Paint.Cap.BUTT);
+
+        // ---- 两处分枝细梗 ----
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeWidth(dp(3f));
+        pFill.setStrokeCap(Paint.Cap.ROUND);
+        pFill.setColor(0xFF7A5230);
+        c.drawLine(cx - u * 0.08f, cy + u * 0.30f, cx - u * 0.44f, cy + u * 0.10f, pFill);
+        c.drawLine(cx + u * 0.14f, cy - u * 0.34f, cx + u * 0.52f, cy - u * 0.30f, pFill);
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setStrokeCap(Paint.Cap.BUTT);
+
+        // ---- 叶片：{x, y, 角度, 长度系数, 深浅} ----
+        // 每片画成两端尖的柳叶形（两条二次贝塞尔），带主脉、2 对侧脉和高光
+        float[][] leaves = {
+                {-0.46f, 0.06f, 168f, 1.05f, 1f},
+                {-0.30f, 0.48f, 205f, 1.00f, 0f},
+                {0.04f, 0.14f, -30f, 1.10f, 0f},
+                {-0.06f, -0.24f, 158f, 1.02f, 1f},
+                {0.32f, -0.26f, 16f, 1.06f, 0f},
+                {0.34f, -0.62f, 200f, 0.96f, 1f},
+        };
+        for (float[] lf : leaves) {
+            float x = cx + lf[0] * u;
+            float y = cy + lf[1] * u;
+            float L = u * 0.42f * lf[3];
+            float W = u * 0.20f * lf[3];
+            c.save();
+            c.translate(x, y);          // 先把原点移到叶柄处，再旋转（否则叶子会跑出画面）
+            c.rotate(lf[2]);
+            // 叶身：整片先用深绿打底
+            Path leaf = new Path();
+            leaf.moveTo(0f, 0f);
+            leaf.quadTo(L * 0.45f, -W, L, 0f);
+            leaf.quadTo(L * 0.45f, W, 0f, 0f);
+            leaf.close();
+            pFill.setColor(lf[4] == 1f ? 0xFF3E8229 : 0xFF509B33);
+            c.drawPath(leaf, pFill);
+            // 上半片覆浅绿，形成干净的两色叶面（不画细侧脉，小尺寸下会像划痕）
+            Path upper = new Path();
+            upper.moveTo(0f, 0f);
+            upper.quadTo(L * 0.45f, -W, L, 0f);
+            upper.lineTo(0f, 0f);
+            upper.close();
+            pFill.setColor(lf[4] == 1f ? 0xFF63B542 : 0xFF7CC84E);
+            c.drawPath(upper, pFill);
+            // 一条主脉
+            pSceneLine.setColor(0xFF2F6B20);
+            pSceneLine.setStrokeWidth(dp(1.5f));
+            c.drawLine(0f, 0f, L * 0.94f, 0f, pSceneLine);
+            // 一片高光
+            pFill.setColor(0xFFCFEEA8);
+            c.drawOval(new RectF(L * 0.26f, -W * 0.50f, L * 0.66f, -W * 0.16f), pFill);
+            c.restore();
+        }
+
+        // ---- 枝顶嫩芽：一小簇浅绿新叶 ----
+        pFill.setColor(0xFF8ED14F);
+        c.drawOval(new RectF(cx + u * 0.30f, cy - u * 0.96f,
+                cx + u * 0.46f, cy - u * 0.76f), pFill);
+        pFill.setColor(0xFFB6E878);
+        c.drawOval(new RectF(cx + u * 0.40f, cy - u * 0.90f,
+                cx + u * 0.54f, cy - u * 0.72f), pFill);
+    }
+
+    /** 小羊：白色蓬松卷毛身体、灰色脸和耳朵、两只小角、四条腿（狮子吃羊）。 */
+    private void drawSheep(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+        // 四条腿
+        pFill.setColor(0xFF9E9E9E);
+        c.drawRoundRect(new RectF(cx - u * 0.44f, cy + u * 0.30f, cx - u * 0.24f, cy + u * 0.78f),
+                u * 0.08f, u * 0.08f, pFill);
+        c.drawRoundRect(new RectF(cx + u * 0.24f, cy + u * 0.30f, cx + u * 0.44f, cy + u * 0.78f),
+                u * 0.08f, u * 0.08f, pFill);
+        // 蓬松卷毛身体：一圈白绒球
+        float[][] wool = {
+                {-0.50f, 0.02f, 0.26f}, {-0.30f, -0.18f, 0.30f}, {-0.02f, -0.26f, 0.32f},
+                {0.26f, -0.18f, 0.30f}, {0.48f, 0.02f, 0.26f}, {-0.42f, 0.24f, 0.26f},
+                {-0.12f, 0.22f, 0.30f}, {0.20f, 0.24f, 0.28f}, {0.42f, 0.26f, 0.24f},
+        };
+        pFill.setColor(0xFFFFFFFF);
+        for (float[] w : wool) c.drawCircle(cx + w[0] * u, cy + w[1] * u, w[2] * u, pFill);
+        // 灰色脸（伸在身体右前方）
+        pFill.setColor(0xFFBDBDBD);
+        c.drawOval(new RectF(cx + u * 0.34f, cy - u * 0.26f,
+                cx + u * 0.86f, cy + u * 0.34f), pFill);
+        // 耳朵
+        pFill.setColor(0xFF9E9E9E);
+        Path ear = new Path();
+        ear.moveTo(cx + u * 0.42f, cy - u * 0.18f);
+        ear.quadTo(cx + u * 0.30f, cy - u * 0.46f, cx + u * 0.56f, cy - u * 0.34f);
+        ear.close();
+        c.drawPath(ear, pFill);
+        // 两只小角
+        pSceneLine.setColor(0xFF8D6E63);
+        pSceneLine.setStrokeWidth(dp(2f));
+        c.drawLine(cx + u * 0.50f, cy - u * 0.24f, cx + u * 0.44f, cy - u * 0.52f, pSceneLine);
+        c.drawLine(cx + u * 0.70f, cy - u * 0.24f, cx + u * 0.76f, cy - u * 0.50f, pSceneLine);
+        // 眼睛 + 鼻子
+        pFill.setColor(0xFF3E2723);
+        c.drawCircle(cx + u * 0.56f, cy - u * 0.02f, u * 0.055f, pFill);
+        c.drawCircle(cx + u * 0.74f, cy - u * 0.02f, u * 0.055f, pFill);
+        pFill.setColor(0xFF616161);
+        c.drawOval(new RectF(cx + u * 0.62f, cy + u * 0.10f,
+                cx + u * 0.76f, cy + u * 0.22f), pFill);
+    }
+
+    /** 松果（松塔）：棕褐色椭圆，一层层交错的瓦状鳞片，顶端收尖（松鼠的食物）。 */
+    private void drawPinecone(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+        // 松果整体是上窄下圆的卵形，先用深棕底把轮廓垫出来（填住鳞片缝隙）
+        Path silhouette = new Path();
+        silhouette.moveTo(cx, cy - u * 0.98f);                       // 顶尖
+        silhouette.cubicTo(cx + u * 0.42f, cy - u * 0.86f, cx + u * 0.66f, cy - u * 0.20f,
+                cx + u * 0.62f, cy + u * 0.34f);
+        silhouette.cubicTo(cx + u * 0.58f, cy + u * 0.82f, cx + u * 0.30f, cy + u * 1.00f,
+                cx, cy + u * 1.02f);                                // 圆底
+        silhouette.cubicTo(cx - u * 0.30f, cy + u * 1.00f, cx - u * 0.58f, cy + u * 0.82f,
+                cx - u * 0.62f, cy + u * 0.34f);
+        silhouette.cubicTo(cx - u * 0.66f, cy - u * 0.20f, cx - u * 0.42f, cy - u * 0.86f,
+                cx, cy - u * 0.98f);
+        silhouette.close();
+        pFill.setColor(0xFF5D3A21);
+        c.drawPath(silhouette, pFill);
+
+        // 木质鳞片像屋瓦一样交叠：从最底一排往上画，上排盖住下排的上缘，
+        // 下排的鳞片尖露在外面——这是松果最典型的特征。
+        int rows = 8;
+        pSceneLine.setColor(0xFF4E2E18);
+        pSceneLine.setStrokeWidth(dp(1f));
+        for (int r = rows - 1; r >= 0; r--) {
+            float t = r / (float) (rows - 1);        // 0 顶 → 1 底
+            float y = cy + u * (-0.74f + 1.52f * t);
+            float halfW = u * (0.30f + 0.32f * t);   // 顶端窄、底部宽
+            int cnt = Math.max(2, Math.round(halfW * 2f / (u * 0.24f)));
+            if ((r & 1) == 1) cnt = Math.max(2, cnt - 1);   // 交错：奇行少一片
+            float spacing = halfW * 2f / cnt;
+            float sw = spacing * 0.56f;              // 鳞片半宽
+            float sh = u * 0.22f;                    // 鳞片半高（比行距大，形成叠盖）
+            for (int k = 0; k < cnt; k++) {
+                float x = cx - halfW + spacing * (k + 0.5f);
+                // 单片鳞片：上方圆弧顶、下方圆钝尖的木片
+                Path sc = new Path();
+                sc.moveTo(x - sw, y - sh * 0.30f);
+                sc.quadTo(x, y - sh * 0.78f, x + sw, y - sh * 0.30f);   // 上缘圆弧
+                sc.quadTo(x + sw * 0.92f, y + sh * 0.42f, x, y + sh * 0.72f); // 右下到钝尖
+                sc.quadTo(x - sw * 0.92f, y + sh * 0.42f, x - sw, y - sh * 0.30f);
+                sc.close();
+                // 鳞片颜色深浅交错，有木质感
+                pFill.setColor(((r + k) & 1) == 0 ? 0xFF8B5A2B : 0xFF9C6836);
+                c.drawPath(sc, pFill);
+                c.drawPath(sc, pSceneLine);          // 细描边分出每片
+                // 鳞片露出的一块浅棕色盾片（真实松果每片末端是一块近三角形的木盾），
+                // 三角形朝下、上缘圆弧，不画成椭圆以免像眼睛
+                pFill.setColor(0xFFC29560);
+                Path shield = new Path();
+                shield.moveTo(x - sw * 0.52f, y + sh * 0.06f);
+                shield.quadTo(x, y - sh * 0.06f, x + sw * 0.52f, y + sh * 0.06f);
+                shield.quadTo(x + sw * 0.34f, y + sh * 0.52f, x, y + sh * 0.66f);
+                shield.quadTo(x - sw * 0.34f, y + sh * 0.52f, x - sw * 0.52f, y + sh * 0.06f);
+                shield.close();
+                c.drawPath(shield, pFill);
+                // 盾片中央一个小脐（鳞片尖），深棕色小点
+                pFill.setColor(0xFF7A4A24);
+                c.drawCircle(x, y + sh * 0.24f, Math.max(dp(1.6f), sw * 0.09f), pFill);
+            }
+        }
+        // 顶端残留的短小果柄
+        pFill.setColor(0xFF5D3A21);
+        c.drawRoundRect(new RectF(cx - u * 0.07f, cy - u * 1.14f,
+                cx + u * 0.07f, cy - u * 0.92f), u * 0.06f, u * 0.06f, pFill);
+    }
+
+    /** 毛毛虫：一条连续饱满、微微弯曲的黄绿色身体，一节节靠色块和弧形分界线体现，
+     *  背上带橙色小斑点；圆圆的大头有两只大眼睛、微笑和两只带圆球的触角。
+     *  不画一排明显的腿，避免像蜈蚣（小鸟的食物）。 */
+    private void drawCaterpillar(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+        int segN = 6;                       // 身体节数（不含头）
+        float[] sx = new float[segN], sy = new float[segN], sr = new float[segN];
+        for (int i = 0; i < segN; i++) {
+            float t = i / (float) (segN - 1);            // 0 尾 → 1 靠头
+            sx[i] = cx + (t - 0.56f) * u * 1.50f;
+            sy[i] = cy + (float) Math.sin(t * Math.PI * 0.9f) * u * 0.14f;
+            sr[i] = u * (0.24f + 0.10f * t);             // 越靠近头越粗
+        }
+        // 身体：相邻圆球大幅重叠，连成一条饱满的虫身（没有一根根的腿）
+        pFill.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < segN; i++) {
+            pFill.setColor(i % 2 == 0 ? 0xFF9CCC45 : 0xFF8BC034);
+            c.drawCircle(sx[i], sy[i], sr[i], pFill);
+        }
+        // 背上的橙色小斑点（每节一个，毛毛虫常见特征）
+        pFill.setColor(0xFFF2A03C);
+        for (int i = 0; i < segN; i++) {
+            c.drawCircle(sx[i], sy[i] - sr[i] * 0.28f, sr[i] * 0.16f, pFill);
+        }
+        // 节间弧形分界线（深色细弧，只在身体下缘淡淡示意，不是切断的圆）
+        pSceneLine.setColor(0xFF6FA32A);
+        pSceneLine.setStrokeWidth(dp(1.5f));
+        for (int i = 0; i < segN - 1; i++) {
+            float mx = (sx[i] + sx[i + 1]) * 0.5f;
+            float my = (sy[i] + sy[i + 1]) * 0.5f;
+            float mr = (sr[i] + sr[i + 1]) * 0.5f;
+            Path div = new Path();
+            div.moveTo(mx, my - mr * 0.82f);
+            div.quadTo(mx + mr * 0.30f, my, mx, my + mr * 0.82f);
+            c.drawPath(div, pSceneLine);
+        }
+        // 身体高光：沿上缘一条浅色带
+        pFill.setColor(0xFFD5EC9E);
+        for (int i = 0; i < segN; i++) {
+            c.drawOval(new RectF(sx[i] - sr[i] * 0.42f, sy[i] - sr[i] * 0.66f,
+                    sx[i] + sr[i] * 0.20f, sy[i] - sr[i] * 0.30f), pFill);
+        }
+
+        // 头：最右端一个更大的圆
+        float hx = cx + u * 0.44f, hy = cy - u * 0.06f, hr = u * 0.36f;
+        pFill.setColor(0xFFA5D54C);
+        c.drawCircle(hx, hy, hr, pFill);
+        pFill.setColor(0xFFD5EC9E);
+        c.drawOval(new RectF(hx - hr * 0.55f, hy - hr * 0.66f,
+                hx + hr * 0.10f, hy - hr * 0.22f), pFill);
+        // 两只大眼睛：眼白 + 瞳孔 + 高光
+        pFill.setColor(0xFFFFFFFF);
+        c.drawCircle(hx - hr * 0.34f, hy - hr * 0.10f, hr * 0.30f, pFill);
+        c.drawCircle(hx + hr * 0.34f, hy - hr * 0.10f, hr * 0.30f, pFill);
+        pFill.setColor(0xFF3E2723);
+        c.drawCircle(hx - hr * 0.30f, hy - hr * 0.06f, hr * 0.15f, pFill);
+        c.drawCircle(hx + hr * 0.38f, hy - hr * 0.06f, hr * 0.15f, pFill);
+        pFill.setColor(0xFFFFFFFF);
+        c.drawCircle(hx - hr * 0.34f, hy - hr * 0.12f, hr * 0.05f, pFill);
+        c.drawCircle(hx + hr * 0.34f, hy - hr * 0.12f, hr * 0.05f, pFill);
+        // 微笑
+        pSceneLine.setColor(0xFF5E8B22);
+        pSceneLine.setStrokeWidth(dp(1.6f));
+        Path smile = new Path();
+        smile.moveTo(hx - hr * 0.20f, hy + hr * 0.26f);
+        smile.quadTo(hx, hy + hr * 0.48f, hx + hr * 0.20f, hy + hr * 0.26f);
+        c.drawPath(smile, pSceneLine);
+        // 两根触角，顶端带小圆球
+        pSceneLine.setColor(0xFF6FA32A);
+        pSceneLine.setStrokeWidth(dp(2f));
+        c.drawLine(hx - hr * 0.28f, hy - hr * 0.86f,
+                hx - hr * 0.52f, hy - hr * 1.42f, pSceneLine);
+        c.drawLine(hx + hr * 0.28f, hy - hr * 0.86f,
+                hx + hr * 0.52f, hy - hr * 1.42f, pSceneLine);
+        pFill.setColor(0xFFFF7043);
+        c.drawCircle(hx - hr * 0.52f, hy - hr * 1.42f, dp(3f), pFill);
+        c.drawCircle(hx + hr * 0.52f, hy - hr * 1.42f, dp(3f), pFill);
+    }
+
+    /** 蚯蚓（小虫）：一条粉棕色细长身体，弯曲成 S 形，带一圈圈环节纹和小眼睛。
+     *  鸭子捉虫吃是宝宝绘本里的强常识；细长弯曲的形态和毛毛虫的绿色胖分节球完全不同。 */
+    private void drawWorm(Canvas c, float cx, float cy, float s) {
+        float u = s * 0.46f;
+        // 蚯蚓身体中心线：一条 S 形弯曲的软虫
+        Path body = new Path();
+        body.moveTo(cx - u * 0.60f, cy + u * 0.58f);
+        body.cubicTo(cx - u * 0.92f, cy + u * 0.14f, cx - u * 0.12f, cy + u * 0.20f,
+                cx + u * 0.04f, cy - u * 0.18f);
+        body.cubicTo(cx + u * 0.18f, cy - u * 0.56f, cx + u * 0.84f, cy - u * 0.42f,
+                cx + u * 0.64f, cy - u * 0.66f);
+
+        // 1) 虫身主体：较粗的粉棕色描边，圆头端点
+        pFill.setStyle(Paint.Style.STROKE);
+        pFill.setStrokeCap(Paint.Cap.ROUND);
+        pFill.setStrokeWidth(u * 0.40f);
+        pFill.setColor(0xFFBE7357);   // 真实蚯蚓的暗粉棕色
+        c.drawPath(body, pFill);
+        // 2) 体上高光：偏上侧的一条浅色细线，让身体有圆润立体感
+        Path shine = new Path();
+        shine.moveTo(cx - u * 0.56f, cy + u * 0.44f);
+        shine.cubicTo(cx - u * 0.86f, cy + u * 0.04f, cx - u * 0.10f, cy + u * 0.10f,
+                cx + u * 0.06f, cy - u * 0.26f);
+        shine.cubicTo(cx + u * 0.20f, cy - u * 0.62f, cx + u * 0.80f, cy - u * 0.48f,
+                cx + u * 0.62f, cy - u * 0.70f);
+        pFill.setStrokeWidth(u * 0.12f);
+        pFill.setColor(0xFFE8A98B);
+        c.drawPath(shine, pFill);
+
+        // 3) 环节纹：沿虫身一圈圈密集排列的深红棕细环，是蚯蚓最典型的特征。
+        //    用 PathMeasure 沿路径等距取点，环线垂直于身体方向，两端略收窄。
+        android.graphics.PathMeasure pm = new android.graphics.PathMeasure(body, false);
+        float total = pm.getLength();
+        int rings = 13;
+        float[] pos = new float[2];
+        float[] tan = new float[2];
+        pSceneLine.setColor(0xFF8E4B35);
+        pSceneLine.setStrokeWidth(dp(1.8f));
+        pFill.setStyle(Paint.Style.FILL);
+        for (int i = 1; i < rings; i++) {
+            float d = total * i / rings;
+            pm.getPosTan(d, pos, tan);
+            // 垂直于切线的法线方向画短横线
+            float nx = -tan[1], ny = tan[0];
+            // 两端环节略短，中间最长（身体中间粗）
+            float t = (float) i / rings;
+            float half = u * (0.13f + 0.09f * (float) Math.sin(Math.PI * t));
+            // 每个环节用一条深色缝 + 一条浅色高光边，形成一节节的立体感
+            c.drawLine(pos[0] - nx * half, pos[1] - ny * half,
+                    pos[0] + nx * half, pos[1] + ny * half, pSceneLine);
+        }
+        pFill.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** 手绘一小丛青草：中间高两边矮，根部带一点泥土。 */
+    private void drawGrass(Canvas c, float cx, float cy, float s) {
+        float half = s * 0.46f;
+        float baseY = cy + half * 0.78f;
+
+        pFill.setColor(0xFF43A047);
+        for (int i = -3; i <= 3; i++) {
+            float t = i / 3f;                       // -1 ~ 1
+            float bx = cx + t * half * 0.10f;
+            float tipX = cx + t * half * 0.92f;
+            float tipY = cy - half * (0.92f - Math.abs(t) * 0.30f);
+            float midX = (bx + tipX) * 0.5f + t * half * 0.10f;
+            float midY = (baseY + tipY) * 0.5f;
+            Path leaf = new Path();
+            leaf.moveTo(bx - s * 0.035f, baseY);
+            leaf.quadTo(midX - s * 0.045f, midY, tipX, tipY);
+            leaf.quadTo(midX + s * 0.045f, midY, bx + s * 0.035f, baseY);
+            leaf.close();
+            c.drawPath(leaf, pFill);
+        }
+
+        pFill.setColor(0xFF8D6E63);
+        c.drawOval(new RectF(cx - half * 0.38f, baseY - s * 0.03f,
+                cx + half * 0.38f, baseY + s * 0.07f), pFill);
     }
 
     private void sortDown(float x, float y) {
-        if (nextRoundAt > 0L || sortIdx >= sortTotal) {
+        if (nextRoundAt > 0L || feedFullCount >= feedAnimalN) {
             return;
         }
-        sortHeld = sortCard.contains(x, y);
-        if (sortHeld) {
-            sortOffX = sortX - x;
-            sortOffY = sortY - y;
+        for (int i = feedFoodN - 1; i >= 0; i--) {
+            if (feedEaten[i]) continue;
+            if (feedFoodRects[i].contains(x, y)) {
+                feedDrag = i;
+                feedPointerId = sortPointerId;
+                feedOffX = feedFoodRects[i].centerX() - x;
+                feedOffY = feedFoodRects[i].centerY() - y;
+                invalidate();
+                return;
+            }
         }
-        invalidate();
     }
 
     private void sortMove(float x, float y) {
-        if (!sortHeld) return;
-        sortX = x + sortOffX;
-        sortY = y + sortOffY;
+        if (feedDrag < 0) return;
+        RectF r = feedFoodRects[feedDrag];
+        float cx = x + feedOffX;
+        float cy = y + feedOffY;
+        float hw = r.width() / 2f, hh = r.height() / 2f;
+        r.set(cx - hw, cy - hh, cx + hw, cy + hh);
         invalidate();
     }
 
     private void sortUp(float x, float y) {
-        if (!sortHeld) return;
-        sortHeld = false;
-        float homeX = sortCard.centerX();
-        float homeY = sortCard.centerY();
-        for (int i = 0; i < sortBinCount; i++) {
-            if (!sortBinRects[i].contains(sortX, sortY)) continue;
-            if (sortBins[i] == ANIMAL_GROUP_OF[sortAnimal]) {
-                sortPop = 1f;
-                burst(sortX, sortY, 16);
-                int ms = host.say("a" + sortAnimal + "c");
-                sortIdx++;
-                if (sortIdx >= sortTotal) {
-                    streak++;
-                    totalRight++;
-                    nextRoundAt = System.currentTimeMillis() + Math.max(2800L, ms + 800L);
-                    if (streak >= 10) {
-                        streak = 0;
-                        partyPending = true;
-                    }
-                } else {
-                    sortAnimal = sortItems[sortIdx];
-                }
-            } else {
-                host.say("w" + rnd.nextInt(3));   // 放错了：弹回原位，不惩罚
-            }
-            sortX = homeX;
-            sortY = homeY;
-            invalidate();
-            return;
+        if (feedDrag < 0) return;
+        int k = feedDrag;
+        feedDrag = -1;
+        feedPointerId = -1;
+        RectF r = feedFoodRects[k];
+        float fx = r.centerX(), fy = r.centerY();
+        int food = feedFoods[k];
+
+        int hit = -1;
+        for (int i = 0; i < feedAnimalN; i++) {
+            if (feedAnimalRects[i].contains(fx, fy)) { hit = i; break; }
         }
-        sortX = homeX;
-        sortY = homeY;
+        if (hit >= 0 && !feedFull[hit] && feedWant[hit] == food) {
+            feedFull[hit] = true;
+            feedFullCount++;
+            feedChew[hit] = 1f;
+            burst(fx, fy, 18);
+            host.say("fa" + feedAnimals[hit]);
+            feedEaten[k] = true;
+            if (feedFullCount >= feedAnimalN) {
+                feedDoneAt = System.currentTimeMillis();
+                // 宝宝不识字：喂完不弹文字，改成从最后一只动物处撒一大把彩花表达"完成"
+                burst(fx, fy, 46);
+            }
+        } else {
+            r.set(feedFoodHomeX[k] - r.width() / 2f, feedFoodHomeY[k] - r.height() / 2f,
+                    feedFoodHomeX[k] + r.width() / 2f, feedFoodHomeY[k] + r.height() / 2f);
+            if (hit >= 0) host.say("w" + rnd.nextInt(3));
+        }
         invalidate();
     }
 
@@ -3392,15 +5122,22 @@ public class GameView extends View {
         roundStartAt = System.currentTimeMillis();
         reminded = false;
 
-        pzN = streak < 2 ? 2 : 3;          // 拼好两个后从 4 块升到 9 块
+        // 专注拼图每轮第 10 题换成滑块拼图：只挪一步，靠很多步拼回原图。
+        pzSlide = !randomMode && streak >= 9;
+        pzN = pzSlide ? 3 : (streak < 2 ? 2 : 3);
         pzPic = pickPuzzlePic();
-        pzBmp = puzzleBitmap(pzPic);
+        pzBmp = simplePuzzleBitmap(pzPic);
         pzDrag = null;
         pzPlaced = 0;
 
-        prompt = "把图片拼好";
+        prompt = pzSlide ? "挪一挪，把图拼好" : "把图片拼好";
         promptKey = "a" + pzPic + "f";     // 复用「小狗，汪汪」：先听名字再拼
-        layoutPuzzle();
+        if (pzSlide) {
+            scrambleSliding();
+            layoutSliding();
+        } else {
+            layoutPuzzle();
+        }
 
         lastSayAt = System.currentTimeMillis();
         host.say(promptKey);
@@ -3466,7 +5203,168 @@ public class GameView extends View {
         }
     }
 
+    /** 滑块拼图：从完成态倒着走若干步合法移动来打乱，保证一定可解。 */
+    private void scrambleSliding() {
+        for (int i = 0; i < 9; i++) slBoard[i] = i;
+        slBlank = 8;
+        int last = -1;
+        for (int step = 0; step < 16; step++) {
+            List<Integer> opts = new ArrayList<Integer>();
+            int br = slBlank / 3;
+            int bc = slBlank % 3;
+            if (br > 0) opts.add(slBlank - 3);
+            if (br < 2) opts.add(slBlank + 3);
+            if (bc > 0) opts.add(slBlank - 1);
+            if (bc < 2) opts.add(slBlank + 1);
+            if (last >= 0 && opts.size() > 1) opts.remove(Integer.valueOf(last));
+            int pick = opts.get(rnd.nextInt(opts.size()));
+            slBoard[slBlank] = slBoard[pick];
+            slBoard[pick] = -1;
+            last = slBlank;
+            slBlank = pick;
+        }
+        if (slSolved()) {
+            int br = slBlank / 3;
+            int pick = br > 0 ? slBlank - 3 : slBlank + 3;
+            slBoard[slBlank] = slBoard[pick];
+            slBoard[pick] = -1;
+            slBlank = pick;
+        }
+        slMoves = 0;
+    }
+
+    private boolean slSolved() {
+        for (int i = 0; i < 8; i++) {
+            if (slBoard[i] != i) return false;
+        }
+        return slBoard[8] == -1;
+    }
+
+    private void layoutSliding() {
+        int w = getWidth();
+        int h = getHeight();
+        float pad = dp(16);
+        pzTitleY = Math.max(homeBtn.bottom + dp(30), h * 0.115f);
+        float top = pzTitleY + dp(24);
+        float side = Math.min(w - pad * 2f - dp(10), h * 0.48f);
+        float bx = (w - side) / 2f;
+        pzBoard.set(bx, top, bx + side, top + side);
+        pzCell = side / 3f;
+        pzPieces.clear();
+        pzDrag = null;
+    }
+
+    private void slTap(float x, float y) {
+        if (x < pzBoard.left || x > pzBoard.right
+                || y < pzBoard.top || y > pzBoard.bottom) {
+            return;
+        }
+        int col = (int) ((x - pzBoard.left) / pzCell);
+        int row = (int) ((y - pzBoard.top) / pzCell);
+        if (col < 0 || col > 2 || row < 0 || row > 2) return;
+        int idx = row * 3 + col;
+        if (idx == slBlank) return;
+        int br = slBlank / 3;
+        int bc = slBlank % 3;
+        if (Math.abs(row - br) + Math.abs(col - bc) != 1) return;   // 只能挪一步
+        slBoard[slBlank] = slBoard[idx];
+        slBoard[idx] = -1;
+        slBlank = idx;
+        slMoves++;
+        host.dbg("slide move idx=" + idx + " moves=" + slMoves);
+        invalidate();
+        if (slSolved()) pzComplete();
+    }
+
+    private void drawSliding(Canvas c, long t) {
+        int w = getWidth();
+        int h = getHeight();
+        pText.setColor(0xFF00695C);
+        pText.setTextSize(Math.min(w, h) * 0.052f);
+        drawCenter(c, prompt, w / 2f, pzTitleY);
+
+        pShadow.setColor(0x1F000000);
+        RectF sh = new RectF(pzBoard);
+        sh.offset(0f, dp(5));
+        c.drawRoundRect(sh, dp(18), dp(18), pShadow);
+        pFill.setStyle(Paint.Style.FILL);
+        pFill.setColor(0xFFFFFFFF);
+        c.drawRoundRect(pzBoard, dp(18), dp(18), pFill);
+
+        int sw = pzBmp.getWidth() / 3;
+        int shh = pzBmp.getHeight() / 3;
+        pzPaint.setStyle(Paint.Style.FILL);
+        pzPaint.setAlpha(255);
+        for (int i = 0; i < 9; i++) {
+            int col = i % 3;
+            int row = i / 3;
+            RectF r = new RectF(pzBoard.left + col * pzCell,
+                    pzBoard.top + row * pzCell,
+                    pzBoard.left + (col + 1) * pzCell,
+                    pzBoard.top + (row + 1) * pzCell);
+            int tile = slBoard[i];
+            if (tile < 0) {
+                // 空位：直接用页面顶部的淡蓝背景色填充，不写字、不画深色边框，
+                // 看起来就是页面背景透出来的一个缺口。
+                pFill.setColor(0xFFE1F5FE);
+                c.drawRoundRect(r, dp(8), dp(8), pFill);
+                continue;
+            }
+            int tc = tile % 3;
+            int tr = tile / 3;
+            pzSrc.set(tc * sw, tr * shh, (tc + 1) * sw, (tr + 1) * shh);
+            pzDst.set(r);
+            c.drawBitmap(pzBmp, pzSrc, pzDst, pzPaint);
+            pzLine.setStyle(Paint.Style.STROKE);
+            pzLine.setStrokeWidth(dp(2.5f));
+            pzLine.setColor(0xFFFFFFFF);
+            c.drawRoundRect(r, dp(6), dp(6), pzLine);
+            pzLine.setStrokeWidth(dp(1f));
+            pzLine.setColor(0x33000000);
+            c.drawRoundRect(r, dp(6), dp(6), pzLine);
+        }
+
+        // 目标图放大到原来的 2 倍，方便宝宝看清完整图案
+        float ts = Math.min(pzCell * 1.9f, dp(240));
+        float thumbTop = pzBoard.bottom + dp(50);
+        RectF thumb = new RectF(w / 2f - ts / 2f, thumbTop,
+                w / 2f + ts / 2f, thumbTop + ts);
+        pText.setColor(0xFF00695C);
+        pText.setTextSize(Math.min(w, h) * 0.032f);
+        drawCenter(c, "目标图", w / 2f, thumb.top - dp(16));
+        c.drawBitmap(pzBmp, null, thumb, pzPaint);
+        pzLine.setStrokeWidth(dp(2));
+        pzLine.setColor(0xFF43A047);
+        c.drawRoundRect(thumb, dp(8), dp(8), pzLine);
+        pText.setColor(0xFF757575);
+        pText.setTextSize(Math.min(w, h) * 0.030f);
+        drawCenter(c, "挪了 " + slMoves + " 步", w / 2f, thumb.bottom + dp(28));
+
+        if (nextRoundAt > 0L) {
+            float bob = (float) Math.sin(t / 210.0) * dp(5);
+            String s = "拼好啦！";
+            pText.setTextSize(Math.min(w, h) * 0.075f);
+            float tw = pText.measureText(s);
+            float padX = dp(30);
+            float cy = pzBoard.centerY() + bob;
+            RectF pill = new RectF(w / 2f - tw / 2f - padX, cy - dp(38),
+                    w / 2f + tw / 2f + padX, cy + dp(38));
+            pShadow.setColor(0x33000000);
+            RectF sh2 = new RectF(pill);
+            sh2.offset(0f, dp(5));
+            c.drawRoundRect(sh2, dp(40), dp(40), pShadow);
+            pFill.setColor(0xE643A047);
+            c.drawRoundRect(pill, dp(40), dp(40), pFill);
+            pText.setColor(0xFFFFFFFF);
+            drawCenter(c, s, w / 2f, cy);
+        }
+    }
+
     private void drawPuzzle(Canvas c, long t) {
+        if (pzSlide) {
+            drawSliding(c, t);
+            return;
+        }
         int w = getWidth();
         int h = getHeight();
 
@@ -3567,9 +5465,9 @@ public class GameView extends View {
 
         c.drawBitmap(pzBmp, pzSrc, pzDst, pzPaint);
 
-        // 白边 + 细灰线：天空这类大片同色区域相邻时，不加边就分不清是几块
+        // 简单的白色分块线就够了，不加彩色边框
         pzLine.setStyle(Paint.Style.STROKE);
-        pzLine.setStrokeWidth(dp(3f));
+        pzLine.setStrokeWidth(dp(2.5f));
         pzLine.setColor(0xFFFFFFFF);
         c.drawRoundRect(pzDst, dp(6), dp(6), pzLine);
         pzLine.setStrokeWidth(dp(1f));
@@ -3669,8 +5567,9 @@ public class GameView extends View {
         totalRight++;
         burst(pzBoard.centerX(), pzBoard.centerY(), 60);
         // 复用「答对了！小狗汪汪叫」：既表扬又把这幅图的名字再说一遍
+        // 语音尾部静音已裁掉，播完即进下一轮，不再多等
         int ms = host.say("a" + pzPic + "c");
-        nextRoundAt = System.currentTimeMillis() + Math.max(2800L, ms + 800L);
+        nextRoundAt = System.currentTimeMillis() + ms + 120L;
         if (streak >= 10) {
             streak = 0;
             partyPending = true;
@@ -3704,7 +5603,82 @@ public class GameView extends View {
         c.drawRoundRect(r, dp(24), dp(24), pFill);
     }
 
+    /** 纯 emoji 字符串返回它的资源名（如 🦆 -> e1f986），否则 null。
+     *  代码里所有 emoji 都由 gen_emoji_png.py 生成同名 PNG，MuMu 等缺字设备也能显示。 */
+    private String emojiPngName(String s) {
+        if (s == null || s.length() == 0) return null;
+        int cp = s.codePointAt(0);
+        boolean allEmoji = true;
+        for (int i = 0; i < s.length(); ) {
+            int c = s.codePointAt(i);
+            // emoji 主码点、变体选择符 FE0F、零宽连接符 200D、肤色、性别符号都算
+            if (!((c >= 0x1F000 && c <= 0x1FAFF) || (c >= 0x2600 && c <= 0x27BF)
+                    || (c >= 0x2B00 && c <= 0x2BFF) || c == 0xFE0F || c == 0x200D
+                    || c == 0x2640 || c == 0x2642 || (c >= 0x1F3FB && c <= 0x1F3FF))) {
+                allEmoji = false;
+                break;
+            }
+            i += Character.charCount(c);
+        }
+        if (!allEmoji) return null;
+        // ZWJ 组合 emoji（👨‍🚒/👨‍⚕️/👨‍🍳）首码点都是 👨，只按首码点命名会三张撞成一张；
+        // 含 200D 的用整串码点拼名区分（e1f468_200d_1f692），其余维持首码点不变。
+        if (s.indexOf('‍') >= 0) {
+            StringBuilder sb = new StringBuilder("e");
+            for (int i = 0; i < s.length(); ) {
+                int c = s.codePointAt(i);
+                if (sb.length() > 1) sb.append('_');
+                sb.append(Integer.toHexString(c));
+                i += Character.charCount(c);
+            }
+            return sb.toString();
+        }
+        return "e" + Integer.toHexString(cp);
+    }
+
+    /** 在给定方框里居中画 emoji：始终用标准化 PNG（内容已居中），尺寸由 box 决定。 */
+    private void drawEmojiBox(Canvas c, String s, float cx, float cy, float box) {
+        String png = emojiPngName(s);
+        Bitmap b = png == null ? null : img(png);
+        if (b != null) {
+            float sc = box / (float) b.getHeight();
+            float w = b.getWidth() * sc;
+            RectF dst = new RectF(cx - w / 2f, cy - box / 2f,
+                    cx + w / 2f, cy + box / 2f);
+            c.drawBitmap(b, null, dst, pBmp);
+            return;
+        }
+        float old = pText.getTextSize();
+        pText.setTextSize(box);
+        Paint.FontMetrics fm = pText.getFontMetrics();
+        c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, pText);
+        pText.setTextSize(old);
+    }
+
     private void drawCenter(Canvas c, String s, float cx, float cy) {
+        String png = emojiPngName(s);
+        // 系统字体有这个 emoji 就直接用字符画（真机/平板效果最好、圆润无描边）；
+        // 系统缺字（如 MuMu）才回退到打包的 PNG，保证任何设备都能显示。
+        boolean sysHas = false;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                String probe = (s.indexOf('‍') >= 0)
+                        ? s
+                        : new String(Character.toChars(s.codePointAt(0)));
+                sysHas = pText.hasGlyph(probe);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (png != null && img(png) != null && !sysHas) {
+            Bitmap b = img(png);
+            float size = pText.getTextSize() * 0.82f;
+            float scale = size / (float) b.getHeight();
+            float w = b.getWidth() * scale;
+            RectF dst = new RectF(cx - w / 2f, cy - size / 2f,
+                    cx + w / 2f, cy + size / 2f);
+            c.drawBitmap(b, null, dst, pBmp);
+            return;
+        }
         Paint.FontMetrics fm = pText.getFontMetrics();
         float by = cy - (fm.ascent + fm.descent) / 2f;
         c.drawText(s, cx, by, pText);
